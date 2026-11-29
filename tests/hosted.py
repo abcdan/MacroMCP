@@ -38,6 +38,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status==303 and secret not in cookie
         assert request("GET","/",headers={"Cookie":cookie})[0]==200
         assert request("POST","/mcp",headers={"Cookie":cookie})[0]==401
+        path="/api/entries?start=2026-11-23&end=2026-11-29"
+        assert request("GET",path)[0]==303
+        assert json.loads(request("GET",path,headers={"Cookie":cookie})[2])==[]
         mcp={"Accept":"application/json, text/event-stream","Content-Type":"application/json"}
         msg=json.dumps(dict(jsonrpc="2.0",id=1,method="initialize",params=dict(protocolVersion="2025-11-25",capabilities={},clientInfo=dict(name="test",version="1"))))
         assert request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer wrong"})[0]==401

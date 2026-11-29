@@ -149,8 +149,21 @@ pub async fn serve(app: MacroLog) -> Result<()> {
     let mcp = Router::new()
         .nest_service("/mcp", service)
         .layer(middleware::from_fn_with_state(auth.clone(), bearer));
-    let private=Router::new().route("/",get(||async{Html("<h1>MacroMCP</h1><form method=post action=/logout><button>Log out</button></form>")}))
-        .layer(middleware::from_fn_with_state(auth.clone(),dashboard_auth));
+    let private = Router::new()
+        .route("/", get(|| async { Html(include_str!("dashboard.html")) }))
+        .route(
+            "/api/entries",
+            get(
+                |State(app): State<MacroLog>,
+                 axum::extract::Query(p): axum::extract::Query<Period>| async move {
+                    app.list(p)
+                        .map(axum::Json)
+                        .map_err(|_| StatusCode::BAD_REQUEST)
+                },
+            ),
+        )
+        .with_state(app)
+        .layer(middleware::from_fn_with_state(auth.clone(), dashboard_auth));
     let router = Router::new()
         .route(
             "/login",
