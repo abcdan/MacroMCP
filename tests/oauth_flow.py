@@ -63,4 +63,9 @@ def verify_oauth(request, cookie, root, secret, mcp_headers, initialize):
     assert status == 200 and exchange(refresh)[0] == 400
     status, _, raw = request("POST","/mcp",initialize,{**mcp_headers,"Authorization":"Bearer "+rotated["access_token"]})
     assert status == 200 and "serverInfo" in json.loads(raw)["result"]
-    return client_id, rotated
+    assert request("GET","/connections")[0] == 303
+    assert b"Test agent" in request("GET","/connections",headers=signed_in)[2]
+    assert request("POST","/connections",urlencode({"id":client_id}),signed_in)[0] == 403
+    assert request("POST","/connections",urlencode({"id":client_id}),{**signed_in,"Origin":root})[0] == 303
+    assert request("POST","/mcp",initialize,{**mcp_headers,"Authorization":"Bearer "+rotated["access_token"]})[0] == 401
+    assert exchange({**refresh,"refresh_token":rotated["refresh_token"]})[0] == 400

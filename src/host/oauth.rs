@@ -358,11 +358,58 @@ async fn token(State(a): State<Auth>, headers: HeaderMap, Form(f): Form<Token>) 
     })();
     result.unwrap_or_else(db_error)
 }
+async fn connections(State(a): State<Auth>, headers: HeaderMap) -> Response {
+    if a.session(&headers).is_none() {
+        return Redirect::to("/login").into_response();
+    }
+    let result = (|| -> rusqlite::Result<Response> {
+        let c = a.db()?;
+        let mut stmt=c.prepare("SELECT id,name,redirects FROM oauth_clients WHERE EXISTS(SELECT 1 FROM oauth_grants WHERE client=id AND kind IN ('access','refresh','code') AND expires>unixepoch()) ORDER BY name,id")?;
+        let mut rows = stmt.query([])?;
+        let mut agents = String::new();
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let urls: String = row.get(2)?;
+            let callbacks: Vec<String> = serde_json::from_str(&urls).unwrap_or_default();
+            agents.push_str(&format!("<section><strong>{}</strong><p>{}</p><form method=post><input name=id type=hidden value='{}'><button>Disconnect</button></form></section>",escape(&name),escape(&callbacks.join(", ")),escape(&id)));
+        }
+        if agents.is_empty() {
+            agents.push_str("<p>No agents connected.</p>")
+        }
+        Ok(Html(format!("<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>Connected agents · MacroMCP</title><main style='max-width:36rem;margin:8vh auto;padding:1rem;font:18px system-ui;overflow-wrap:anywhere'><a href='/'>Food diary</a><h1>Connected agents</h1>{agents}</main>")).into_response())
+    })();
+    result.unwrap_or_else(db_error)
+}
+#[derive(Deserialize)]
+struct Disconnect {
+    id: String,
+}
+async fn disconnect(
+    State(a): State<Auth>,
+    headers: HeaderMap,
+    Form(form): Form<Disconnect>,
+) -> Response {
+    if a.session(&headers).is_none() {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) != Some(&a.origin) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match a
+        .db()
+        .and_then(|c| c.execute("DELETE FROM oauth_grants WHERE client=?", [form.id]))
+    {
+        Ok(_) => Redirect::to("/connections").into_response(),
+        Err(e) => db_error(e),
+    }
+}
 pub(super) fn routes() -> Router<Auth> {
     Router::new()
         .route("/.well-known/oauth-protected-resource/mcp", get(protected))
         .route("/.well-known/oauth-protected-resource", get(protected))
         .route("/.well-known/oauth-authorization-server", get(metadata))
+        .route("/connections", get(connections).post(disconnect))
         .route("/oauth/register", post(register))
         .route("/oauth/authorize", get(authorize))
         .route("/oauth/consent", post(consent))
