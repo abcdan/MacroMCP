@@ -13,3 +13,9 @@ Agents can use the `healthy_suggestions` MCP prompt to ask about preferences and
 ## Hosted login and MCP
 
 Set `MACROMCP_SECRET` in a private `.env` in the working directory. Generate a value with `openssl rand -hex 32`. Run `cargo run -- serve` and open http://127.0.0.1:8080. Enter the secret to sign in for 12 hours. Configure Streamable HTTP MCP clients with the URL ending in `/mcp` and the header `Authorization: Bearer <MACROMCP_SECRET>`. Store the value in the client's secret store. Restart after secret rotation to invalidate existing sessions. The local stdio command uses filesystem access. Set `MACROMCP_DOMAIN` to the public HTTPS hostname behind your reverse proxy to enable secure cookies and MCP host validation.
+
+## Docker and Dokploy
+
+Local Docker reads the secret from the repository's ignored `.env`. Run `docker compose up -d --build`, then open http://127.0.0.1:8787. The named `app_data` volume holds the food diary, recipes, suggestions and product cache across container rebuilds.
+
+For Dokploy, create a Compose service from this repository on `main` and select `compose.dokploy.yaml`. Set `MACROMCP_DOMAIN` to your DNS hostname and `MACROMCP_SECRET` to your generated secret in the service environment. Point DNS at the Dokploy host and deploy. The service joins the external `dokploy-network`; Traefik serves HTTPS on that hostname and forwards to port 8080. Check `/health`, sign in at `/` and configure your MCP client at `https://YOUR_HOST/mcp`. Keep the Compose project name stable so redeployments reuse its volume.
