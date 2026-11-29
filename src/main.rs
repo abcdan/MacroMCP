@@ -1,5 +1,7 @@
+mod products;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
+use products::{Portion, Search};
 use rmcp::{
     ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::*, tool, tool_handler,
     tool_router,
@@ -55,6 +57,7 @@ impl MacroLog {
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        products::init(&app.conn()?)?;
         Ok(app)
     }
     fn conn(&self) -> Result<Connection> {
@@ -98,6 +101,18 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Search Open Food Facts worldwide, with Netherlands products ranked first. Includes per-100g nutrition."
+    )]
+    async fn search_products(&self, Parameters(s): Parameters<Search>) -> Result<String, String> {
+        reply(self.search(s).await)
+    }
+    #[tool(
+        description = "Log a weighed portion using the cached product barcode returned by search_products."
+    )]
+    fn log_product(&self, Parameters(p): Parameters<Portion>) -> Result<String, String> {
+        reply(self.portion(p))
+    }
     #[tool(description = "Record one portion with its total calories and macronutrients.")]
     fn log_food(&self, Parameters(e): Parameters<Entry>) -> Result<String, String> {
         reply(self.insert(e))

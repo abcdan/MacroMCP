@@ -34,6 +34,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_entries", period)[0]["food"] == "Kwark"
         assert call("delete_entry", item)["deleted"] == 1
         assert call("list_entries", period) == []
+        if os.getenv("TEST_LIVE_SEARCH"):
+            results = call("search_products", {"query": "kwark"})
+            products = results["products"]
+            assert products and products[0]["sold_in_nl"], results
+            assert call("search_products", {"query": "  KWARK "})["cache"] == "fresh"
+            label = next(p for p in products if all(isinstance(v,(int,float)) for v in p["per_100g"].values()))
+            call("log_product", {"barcode": label["barcode"], "grams": 150, "date": day})
+            assert abs(call("list_entries", period)[0]["protein_g"] - 1.5 * label["per_100g"]["protein_g"]) < 0.001
     finally:
         proc.stdin.close()
         proc.wait(timeout=5)
