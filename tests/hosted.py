@@ -1,0 +1,50 @@
+"""HTTP authentication and MCP transport smoke test. Run after cargo build."""
+import http.client
+import json
+import os
+import secrets
+import socket
+import subprocess
+import tempfile
+import time
+from urllib.parse import urlencode
+
+secret = secrets.token_hex(32)
+with tempfile.TemporaryDirectory() as tmp:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    proc = subprocess.Popen(["target/debug/macromcp", "serve"], env={
+        **os.environ, "MACROMCP_BIND": f"127.0.0.1:{port}", "MACROMCP_DB": tmp + "/db",
+        "MACROMCP_SECRET": secret, "MACROMCP_DOMAIN": ""})
+    def request(method, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1",port,timeout=3)
+        try:
+            c.request(method,path,body,headers or {})
+            r=c.getresponse()
+            return r.status,dict(r.getheaders()),r.read()
+        finally:
+            c.close()
+    try:
+        for attempt in range(50):
+            try:
+                if request("GET","/health")[0] == 200: break
+            except OSError: time.sleep(.1)
+        assert request("GET","/")[0] == 303
+        form={"Content-Type":"application/x-www-form-urlencoded"}
+        assert request("POST","/login","secret=wrong",form)[0] == 401
+        status,headers,_=request("POST","/login",urlencode({"secret":secret}),form)
+        cookie=headers["set-cookie"].split(";")[0]
+        assert status==303 and secret not in cookie
+        assert request("GET","/",headers={"Cookie":cookie})[0]==200
+        assert request("POST","/mcp",headers={"Cookie":cookie})[0]==401
+        mcp={"Accept":"application/json, text/event-stream","Content-Type":"application/json"}
+        msg=json.dumps(dict(jsonrpc="2.0",id=1,method="initialize",params=dict(protocolVersion="2025-11-25",capabilities={},clientInfo=dict(name="test",version="1"))))
+        assert request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer wrong"})[0]==401
+        status,_,body=request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer "+secret})
+        assert status==200 and "serverInfo" in json.loads(body)["result"], (status,body)
+        assert request("POST","/logout",headers={"Cookie":cookie})[0]==303
+        assert request("GET","/",headers={"Cookie":cookie})[0]==303
+    finally:
+        proc.terminate()
+        proc.wait(timeout=3)

@@ -1,4 +1,4 @@
-use rmcp::{RoleServer, service::RequestContext};
+mod host;
 mod products;
 mod recipes;
 mod suggestions;
@@ -186,8 +186,8 @@ impl MacroLog {
 #[rmcp::prompt_handler]
 #[tool_handler]
 impl ServerHandler for MacroLog {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_prompts()
                 .enable_tools()
@@ -198,11 +198,15 @@ impl ServerHandler for MacroLog {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    dotenvy::dotenv().ok();
     let app = MacroLog::open(
         std::env::var_os("MACROMCP_DB")
             .map(PathBuf::from)
             .unwrap_or_else(|| "macromcp.sqlite".into()),
     )?;
+    if std::env::args().nth(1).as_deref() == Some("serve") {
+        return host::serve(app).await;
+    }
     app.serve(rmcp::transport::stdio()).await?.waiting().await?;
     Ok(())
 }
@@ -216,6 +220,6 @@ impl MacroLog {
         description = "Ask about preferences and search for healthy recipe or ingredient ideas."
     )]
     async fn healthy_suggestions(&self) -> Vec<PromptMessage> {
-        vec![PromptMessage::new_text(PromptMessageRole::User, GUIDANCE)]
+        vec![PromptMessage::new_text(Role::User, GUIDANCE)]
     }
 }

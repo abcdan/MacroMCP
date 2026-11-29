@@ -1,0 +1,167 @@
+use super::*;
+use axum::{
+    Form, Router,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode, header},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use rand::{RngCore, rngs::OsRng};
+use rmcp::transport::streamable_http_server::{
+    StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Instant,
+};
+use subtle::ConstantTimeEq;
+
+#[derive(Clone)]
+struct Auth {
+    secret_hash: [u8; 32],
+    sessions: Arc<Mutex<HashMap<String, Instant>>>,
+    secure: bool,
+}
+impl Auth {
+    fn matches(&self, candidate: &str) -> bool {
+        self.secret_hash
+            .ct_eq(&Sha256::digest(candidate.as_bytes()))
+            .into()
+    }
+}
+#[derive(Deserialize)]
+struct Login {
+    secret: String,
+}
+
+async fn login(State(auth): State<Auth>, Form(form): Form<Login>) -> Response {
+    if !auth.matches(&form.secret) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Html(
+                include_str!("login.html")
+                    .replace("<!--error-->", "<p>Incorrect secret. Try again.</p>"),
+            ),
+        )
+            .into_response();
+    }
+    let mut bytes = [0; 32];
+    OsRng.fill_bytes(&mut bytes);
+    let token = hex::encode(bytes);
+    let mut sessions = auth.sessions.lock().unwrap();
+    sessions.retain(|_, expiry| *expiry > Instant::now());
+    sessions.insert(token.clone(), Instant::now() + Duration::from_secs(43200));
+    let secure = if auth.secure { "; Secure" } else { "" };
+    (
+        [(
+            header::SET_COOKIE,
+            format!(
+                "macro_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{secure}"
+            ),
+        )],
+        Redirect::to("/"),
+    )
+        .into_response()
+}
+fn cookie(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .find_map(|s| s.trim().strip_prefix("macro_session="))
+}
+async fn dashboard_auth(State(auth): State<Auth>, req: Request, next: Next) -> Response {
+    let valid = cookie(req.headers()).is_some_and(|t| {
+        auth.sessions
+            .lock()
+            .unwrap()
+            .get(t)
+            .is_some_and(|end| *end > Instant::now())
+    });
+    if !valid {
+        return Redirect::to("/login").into_response();
+    }
+    let mut res = next.run(req).await;
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+    res
+}
+async fn bearer(State(auth): State<Auth>, req: Request, next: Next) -> Response {
+    let valid = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|v| auth.matches(v));
+    if valid {
+        next.run(req).await
+    } else {
+        (
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Bearer")],
+        )
+            .into_response()
+    }
+}
+async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> impl IntoResponse {
+    if let Some(t) = cookie(&headers) {
+        auth.sessions.lock().unwrap().remove(t);
+    }
+    (
+        [(
+            header::SET_COOKIE,
+            "macro_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+        )],
+        Redirect::to("/login"),
+    )
+}
+
+pub async fn serve(app: MacroLog) -> Result<()> {
+    let secret = std::env::var("MACROMCP_SECRET")?;
+    ensure!(
+        secret.trim() == secret && secret.len() >= 32,
+        "Set MACROMCP_SECRET to at least 32 characters"
+    );
+    let domain = std::env::var("MACROMCP_DOMAIN")
+        .ok()
+        .filter(|v| !v.is_empty());
+    let auth = Auth {
+        secret_hash: Sha256::digest(secret.as_bytes()).into(),
+        sessions: Default::default(),
+        secure: domain.is_some(),
+    };
+    let mut config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .enforce_origin_validation();
+    if let Some(host) = domain {
+        config = config
+            .with_allowed_hosts([host.clone()])
+            .with_allowed_origins([format!("https://{host}")]);
+    }
+    let mcp_app = app.clone();
+    let service: StreamableHttpService<MacroLog, LocalSessionManager> =
+        StreamableHttpService::new(move || Ok(mcp_app.clone()), Default::default(), config);
+    let mcp = Router::new()
+        .nest_service("/mcp", service)
+        .layer(middleware::from_fn_with_state(auth.clone(), bearer));
+    let private=Router::new().route("/",get(||async{Html("<h1>MacroMCP</h1><form method=post action=/logout><button>Log out</button></form>")}))
+        .layer(middleware::from_fn_with_state(auth.clone(),dashboard_auth));
+    let router = Router::new()
+        .route(
+            "/login",
+            get(|| async { Html(include_str!("login.html")) }).post(login),
+        )
+        .route("/logout", post(logout))
+        .with_state(auth)
+        .merge(private)
+        .merge(mcp)
+        .route("/health", get(|| async { "ok" }));
+    let addr = std::env::var("MACROMCP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    axum::serve(tokio::net::TcpListener::bind(addr).await?, router).await?;
+    Ok(())
+}
