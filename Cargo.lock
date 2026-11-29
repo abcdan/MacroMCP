@@ -983,6 +983,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dotenvy",
+ "futures-util",
  "hex",
  "rand 0.8.8",
  "reqwest",
