@@ -1,4 +1,5 @@
 mod products;
+mod recipes;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
 use products::{Portion, Search};
@@ -58,6 +59,7 @@ impl MacroLog {
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
         products::init(&app.conn()?)?;
+        recipes::init(&app.conn()?)?;
         Ok(app)
     }
     fn conn(&self) -> Result<Connection> {
@@ -101,6 +103,29 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Create or import a recipe. Edit by sending its ID, latest revision and revised recipe."
+    )]
+    fn save_recipe(&self, Parameters(input): Parameters<recipes::Save>) -> Result<String, String> {
+        reply(self.save_recipe_data(input))
+    }
+    #[tool(description = "Read a recipe for editing.")]
+    fn get_recipe(&self, Parameters(input): Parameters<recipes::Id>) -> Result<String, String> {
+        reply(self.recipe_data(input.id))
+    }
+    #[tool(description = "List saved recipe titles and IDs.")]
+    fn list_recipes(&self) -> Result<String, String> {
+        reply(self.recipe_list())
+    }
+    #[tool(
+        description = "Export just this recipe as portable JSON. Send the returned recipe to someone who can import it using save_recipe."
+    )]
+    fn share_recipe(&self, Parameters(input): Parameters<recipes::Id>) -> Result<String, String> {
+        reply(
+            self.recipe_data(input.id)
+                .map(|r| json!({"recipe":r["recipe"]})),
+        )
+    }
     #[tool(
         description = "Search Open Food Facts worldwide, with Netherlands products ranked first. Includes per-100g nutrition."
     )]
