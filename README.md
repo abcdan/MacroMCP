@@ -19,3 +19,9 @@ Set `MACROMCP_SECRET` in a private `.env` in the working directory. Generate a v
 Local Docker reads the secret from the repository's ignored `.env`. Run `docker compose up -d --build`, then open http://127.0.0.1:8787. The named `app_data` volume holds the food diary, recipes, suggestions and product cache across container rebuilds.
 
 For Dokploy, create a Compose service from this repository on `main` and select `compose.dokploy.yaml`. Set `MACROMCP_DOMAIN` to your DNS hostname and `MACROMCP_SECRET` to your generated secret in the service environment. Point DNS at the Dokploy host and deploy. The service joins the external `dokploy-network`; Traefik serves HTTPS on that hostname and forwards to port 8080. Check `/health`, sign in at `/` and configure your MCP client at `https://YOUR_HOST/mcp`. Keep the Compose project name stable so redeployments reuse its volume.
+
+### Connect an agent with OAuth
+
+Give your OAuth-capable MCP client the hosted URL ending in `/mcp` and choose OAuth. The client discovers the endpoints and dynamically registers a callback. In the browser, sign in with your dashboard secret if prompted, review the agent and callback, then choose **Allow access**. The agent receives its own credentials for full read/write MCP access. Choosing **Decline** returns control to the agent without a grant.
+
+MacroMCP supports authorization code with S256 PKCE for public and confidential clients. Access tokens last one hour. Refresh tokens rotate on use and expire after 30 days. Credentials survive container restarts in SQLite; rotating the dashboard secret invalidates issued tokens. Use the configured HTTPS hostname in Dokploy, or the exact loopback URL printed in the local setup instructions. For a custom local port mapping set `MACROMCP_ORIGIN` to its external loopback origin.

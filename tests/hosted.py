@@ -1,4 +1,5 @@
 """HTTP authentication and MCP transport smoke test. Run after cargo build."""
+from oauth_flow import verify_oauth
 import http.client
 import json
 import os
@@ -46,6 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer wrong"})[0]==401
         status,_,body=request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer "+secret})
         assert status==200 and "serverInfo" in json.loads(body)["result"], (status,body)
+        verify_oauth(request,cookie,f"http://127.0.0.1:{port}",secret,mcp,msg)
         assert request("POST","/logout",headers={"Cookie":cookie})[0]==303
         assert request("GET","/",headers={"Cookie":cookie})[0]==303
     finally:
