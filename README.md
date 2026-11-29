@@ -9,3 +9,7 @@ Search with `search_products` (for example, `kwark`). Netherlands-tagged matches
 Use `list_recipes` and `get_recipe` to browse. `save_recipe` creates a recipe or edits its ingredients, servings and instructions using the latest revision. Keep ingredient keys stable across edits. `share_recipe` exports a portable recipe that a recipient can import directly with `save_recipe`.
 
 Agents can use the `healthy_suggestions` MCP prompt to ask about preferences and search for suitable options. Save ideas and their sources with `save_suggestion`, optionally linking an ingredient key. Retrieve them with `list_suggestions`, edit by ID or remove with `delete_suggestion`. Shared recipe exports omit these private notes.
+
+## Hosted login and MCP
+
+Set `MACROMCP_SECRET` in a private `.env` in the working directory. Generate a value with `openssl rand -hex 32`. Run `cargo run -- serve` and open http://127.0.0.1:8080. Enter the secret to sign in for 12 hours. Configure Streamable HTTP MCP clients with the URL ending in `/mcp` and the header `Authorization: Bearer <MACROMCP_SECRET>`. Store the value in the client's secret store. Restart after secret rotation to invalidate existing sessions. The local stdio command uses filesystem access. Set `MACROMCP_DOMAIN` to the public HTTPS hostname behind your reverse proxy to enable secure cookies and MCP host validation.
