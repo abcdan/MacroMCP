@@ -21,9 +21,9 @@ pub fn init(c: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS products(code TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
     let tx = c.unchecked_transaction()?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 1 {
+    if version < 2 {
         tx.execute("UPDATE searches SET saved=0", [])?;
-        tx.pragma_update(None, "user_version", 1)?;
+        tx.pragma_update(None, "user_version", 2)?;
     }
     tx.commit()?;
     Ok(())
@@ -96,26 +96,67 @@ async fn complete_label(client: &reqwest::Client, mut item: Value) -> (Value, bo
     }
 }
 
+/// Recognize standalone retailer names without changing ordinary worldwide searches.
+fn ah_product_terms(query: &str) -> Option<String> {
+    let words: Vec<_> = query.split_whitespace().collect();
+    let (start, len) = if let Some(pos) = words.windows(2).position(|w| w == ["albert", "heijn"]) {
+        (pos, 2)
+    } else {
+        (words.iter().position(|w| *w == "ah")?, 1)
+    };
+    let terms = words[..start]
+        .iter()
+        .chain(&words[start + len..])
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!terms.is_empty()).then_some(terms)
+}
+
+async fn search_index(client: &reqwest::Client, query: &str) -> Result<Vec<Value>> {
+    let res = client
+        .get("https://search.openfoodfacts.org/search")
+        .query(&[("q", query), ("langs", "nl"), ("page_size", "15")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Value>()
+        .await?;
+    Ok(res["hits"]
+        .as_array()
+        .context("Unexpected product search response")?
+        .iter()
+        .filter_map(normalize)
+        .collect())
+}
+
 impl MacroLog {
     async fn fetch_products(query: &str) -> Result<Vec<(Value, bool)>> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .user_agent("MacroMCP/0.1 (https://github.com/abcdan/MacroMCP)")
             .build()?;
-        let res = client
-            .get("https://search.openfoodfacts.org/search")
-            .query(&[("q", query), ("langs", "nl"), ("page_size", "15")])
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<Value>()
-            .await?;
-        let mut items: Vec<_> = res["hits"]
-            .as_array()
-            .context("Unexpected product search response")?
-            .iter()
-            .filter_map(normalize)
-            .collect();
+        let mut items = if let Some(terms) = ah_product_terms(query) {
+            let literal = format!("ah {terms}");
+            let brand =
+                format!(r#"{terms} AND (brands:"albert-heijn" OR brands:"xx:albert-heijn")"#);
+            let (literal, branded) = tokio::join!(
+                search_index(&client, &literal),
+                search_index(&client, &brand)
+            );
+            match (literal, branded) {
+                (Ok(mut hits), Ok(extra)) => {
+                    hits.extend(extra);
+                    hits
+                }
+                (Ok(hits), Err(_)) | (Err(_), Ok(hits)) if !hits.is_empty() => hits,
+                (Err(e), _) | (_, Err(e)) => return Err(e),
+            }
+        } else {
+            search_index(&client, query).await?
+        };
+        let mut seen = std::collections::HashSet::new();
+        items.retain(|p| seen.insert(p["barcode"].as_str().unwrap_or_default().to_owned()));
         items.sort_by_key(|i| i["sold_in_nl"] != true);
         items.truncate(15);
         Ok(stream::iter(items)
@@ -233,6 +274,19 @@ impl MacroLog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retailer_terms_preserve_the_product_and_ignore_substrings() {
+        assert_eq!(
+            ah_product_terms("ah volle kwark").as_deref(),
+            Some("volle kwark")
+        );
+        assert_eq!(
+            ah_product_terms("kwark albert heijn").as_deref(),
+            Some("kwark")
+        );
+        assert_eq!(ah_product_terms("tahini"), None);
+        assert_eq!(ah_product_terms("ah"), None);
+    }
     #[test]
     fn barcode_lookup_fills_only_missing_per_100g_fields() {
         let mut item =
