@@ -34,6 +34,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_entries", period)[0]["food"] == "Kwark"
         assert call("delete_entry", item)["deleted"] == 1
         assert call("list_entries", period) == []
+        recipe = dict(title="Kwark bowl", servings=1, ingredients=[dict(key="kwark",name="Kwark",amount="150 g")], instructions="Stir.")
+        saved = call("save_recipe", {"recipe":recipe})
+        recipe["servings"] = 2
+        saved = call("save_recipe", {**saved, "recipe":recipe})
+        assert call("get_recipe", {"id":saved["id"]})["revision"] == 2
+        shared = call("share_recipe", {"id":saved["id"]})
+        assert shared["recipe"]["servings"] == 2
+        assert call("save_recipe", shared)["id"] != saved["id"]
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]
