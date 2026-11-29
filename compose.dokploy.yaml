@@ -1,0 +1,21 @@
+services:
+  macromcp:
+    extends:
+      file: compose.services.yaml
+      service: macromcp
+    environment:
+      MACROMCP_DOMAIN: ${MACROMCP_DOMAIN:?Set the public hostname in Dokploy}
+    expose: ["8080"]
+    networks: [dokploy-network]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}-macromcp.rule=Host(`${MACROMCP_DOMAIN}`)
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}-macromcp.entrypoints=websecure
+      - traefik.http.routers.${COMPOSE_PROJECT_NAME}-macromcp.tls.certresolver=letsencrypt
+      - traefik.http.services.${COMPOSE_PROJECT_NAME}-macromcp.loadbalancer.server.port=8080
+networks:
+  dokploy-network:
+    external: true
+volumes:
+  app_data:

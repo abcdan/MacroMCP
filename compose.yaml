@@ -1,0 +1,9 @@
+services:
+  macromcp:
+    extends:
+      file: compose.services.yaml
+      service: macromcp
+    ports:
+      - "127.0.0.1:${MACROMCP_PORT:-8787}:8080"
+volumes:
+  app_data:
