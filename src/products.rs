@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::Context;
+use futures_util::{StreamExt, stream};
 use rusqlite::OptionalExtension;
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -18,6 +19,13 @@ pub struct Portion {
 pub fn init(c: &Connection) -> Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, results TEXT NOT NULL, saved INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS products(code TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
+    let tx = c.unchecked_transaction()?;
+    let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version < 1 {
+        tx.execute("UPDATE searches SET saved=0", [])?;
+        tx.pragma_update(None, "user_version", 1)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -37,12 +45,64 @@ fn normalize(hit: &Value) -> Option<Value> {
     )
 }
 
+const LABEL_FIELDS: [(&str, &str); 4] = [
+    ("kcal", "energy-kcal_100g"),
+    ("protein_g", "proteins_100g"),
+    ("carbs_g", "carbohydrates_100g"),
+    ("fat_g", "fat_100g"),
+];
+
+fn fill_label(item: &mut Value, n: &Value) {
+    for (key, field) in LABEL_FIELDS {
+        if item["per_100g"][key].as_f64().is_none()
+            && let Some(value) = n[field].as_f64()
+        {
+            item["per_100g"][key] = json!(value);
+        }
+    }
+}
+
+async fn complete_label(client: &reqwest::Client, mut item: Value) -> (Value, bool) {
+    if LABEL_FIELDS
+        .iter()
+        .all(|(k, _)| item["per_100g"][*k].is_number())
+    {
+        return (item, true);
+    }
+    let code = item["barcode"].as_str().unwrap_or_default();
+    if code.is_empty() || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return (item, true);
+    }
+    let url = format!("https://world.openfoodfacts.org/api/v2/product/{code}.json");
+    let lookup = async {
+        let response = client
+            .get(url)
+            .query(&[("fields", "code,nutriments")])
+            .send()
+            .await?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok::<_, reqwest::Error>(None);
+        }
+        Ok(Some(response.error_for_status()?.json::<Value>().await?))
+    }
+    .await;
+    match lookup {
+        Ok(Some(body)) if body["product"]["code"] == code => {
+            fill_label(&mut item, &body["product"]["nutriments"]);
+            (item, true)
+        }
+        Ok(None) => (item, true),
+        _ => (item, false),
+    }
+}
+
 impl MacroLog {
-    async fn fetch_products(query: &str) -> Result<Vec<Value>> {
-        let res = reqwest::Client::builder()
+    async fn fetch_products(query: &str) -> Result<Vec<(Value, bool)>> {
+        let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .user_agent("MacroMCP/0.1 (https://github.com/abcdan/MacroMCP)")
-            .build()?
+            .build()?;
+        let res = client
             .get("https://search.openfoodfacts.org/search")
             .query(&[("q", query), ("langs", "nl"), ("page_size", "15")])
             .send()
@@ -58,7 +118,11 @@ impl MacroLog {
             .collect();
         items.sort_by_key(|i| i["sold_in_nl"] != true);
         items.truncate(15);
-        Ok(items)
+        Ok(stream::iter(items)
+            .map(|item| complete_label(&client, item))
+            .buffered(4)
+            .collect()
+            .await)
     }
     pub async fn search(&self, s: Search) -> Result<Value> {
         let key = s
@@ -87,23 +151,46 @@ impl MacroLog {
         if let Some((raw, true)) = &old {
             return cached(raw, "fresh");
         }
-        let items = match Self::fetch_products(&key).await {
-            Ok(items) => items,
+        let labels = match Self::fetch_products(&key).await {
+            Ok(labels) => labels,
             Err(_) if old.is_some() => return cached(&old.unwrap().0, "stale"),
             Err(e) => return Err(e.context("Product search unavailable")),
         };
         let mut c = self.conn()?;
         let tx = c.transaction()?;
-        for item in &items {
+        let mut items = Vec::with_capacity(labels.len());
+        let mut all_checked = true;
+        for (mut item, checked) in labels {
+            if !checked {
+                all_checked = false;
+                // Keep known label values when a sparse index hit or a transient lookup lacks them.
+                let prior: Option<String> = tx
+                    .query_row(
+                        "SELECT data FROM products WHERE code=?",
+                        [item["barcode"].as_str()],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(raw) = prior {
+                    let previous: Value = serde_json::from_str(&raw)?;
+                    for (key, _) in LABEL_FIELDS {
+                        if item["per_100g"][key].is_null() && previous["per_100g"][key].is_number()
+                        {
+                            item["per_100g"][key] = previous["per_100g"][key].clone();
+                        }
+                    }
+                }
+            }
             tx.execute(
                 "INSERT OR REPLACE INTO products(code,data) VALUES(?,?)",
                 params![item["barcode"].as_str(), item.to_string()],
             )?;
+            items.push(item);
         }
         let raw = serde_json::to_string(&items)?;
         tx.execute(
-            "INSERT OR REPLACE INTO searches(query,results,saved) VALUES(?,?,unixepoch())",
-            params![key, raw],
+            "INSERT OR REPLACE INTO searches(query,results,saved) VALUES(?,?,unixepoch()-?)",
+            params![key, raw, if all_checked { 0 } else { 86400 - 120 }],
         )?;
         tx.commit()?;
         cached(&raw, "updated")
@@ -140,5 +227,24 @@ impl MacroLog {
             carbs_g: n("carbs_g")?,
             fat_g: n("fat_g")?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn barcode_lookup_fills_only_missing_per_100g_fields() {
+        let mut item =
+            normalize(&json!({"code":"1","product_name":"Kwark","nutriments":{"proteins_100g":9}}))
+                .unwrap();
+        fill_label(
+            &mut item,
+            &json!({"fat_100g":0,"proteins_100g":7,"energy-kcal_100g":52,"carbohydrates_serving":6}),
+        );
+        assert_eq!(
+            item["per_100g"],
+            json!({"fat_g":0.0,"kcal":52.0,"protein_g":9,"carbs_g":null})
+        );
     }
 }
