@@ -1,0 +1,136 @@
+use anyhow::{Result, ensure};
+use chrono::NaiveDate;
+use rmcp::{
+    ServerHandler, ServiceExt, handler::server::wrapper::Parameters, model::*, tool, tool_handler,
+    tool_router,
+};
+use rusqlite::{Connection, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{path::PathBuf, time::Duration};
+
+#[derive(Clone)]
+struct MacroLog {
+    db: PathBuf,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Entry {
+    /// Local calendar date, YYYY-MM-DD.
+    date: String,
+    food: String,
+    /// Calories and grams are totals for the portion eaten.
+    kcal: f64,
+    protein_g: f64,
+    carbs_g: f64,
+    fat_g: f64,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct Period {
+    /// Inclusive start date, YYYY-MM-DD.
+    start: String,
+    /// Inclusive end date, YYYY-MM-DD.
+    end: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct EntryId {
+    id: i64,
+}
+
+fn date(s: &str) -> Result<NaiveDate> {
+    let d = NaiveDate::parse_from_str(s, "%Y-%m-%d")?;
+    ensure!(s == d.to_string(), "Use YYYY-MM-DD");
+    Ok(d)
+}
+
+fn reply(r: Result<Value>) -> Result<String, String> {
+    r.map(|v| v.to_string()).map_err(|e| e.to_string())
+}
+
+impl MacroLog {
+    fn open(db: PathBuf) -> Result<Self> {
+        let app = Self { db };
+        app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
+            CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
+            CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        Ok(app)
+    }
+    fn conn(&self) -> Result<Connection> {
+        let c = Connection::open(&self.db)?;
+        c.busy_timeout(Duration::from_secs(5))?;
+        Ok(c)
+    }
+    fn insert(&self, e: Entry) -> Result<Value> {
+        date(&e.date)?;
+        ensure!(
+            !e.food.trim().is_empty() && e.food.len() <= 300,
+            "Supply a food name of up to 300 bytes"
+        );
+        ensure!(
+            [e.kcal, e.protein_g, e.carbs_g, e.fat_g]
+                .iter()
+                .all(|n| n.is_finite() && *n >= 0.0),
+            "Nutrition must be finite and nonnegative"
+        );
+        let c = self.conn()?;
+        c.execute(
+            "INSERT INTO entries(date,food,kcal,protein,carbs,fat) VALUES(?,?,?,?,?,?)",
+            params![
+                e.date,
+                e.food.trim(),
+                e.kcal,
+                e.protein_g,
+                e.carbs_g,
+                e.fat_g
+            ],
+        )?;
+        Ok(json!({"id":c.last_insert_rowid()}))
+    }
+    fn list(&self, p: Period) -> Result<Value> {
+        ensure!(date(&p.start)? <= date(&p.end)?, "End must follow start");
+        let c = self.conn()?;
+        let mut stmt=c.prepare("SELECT id,date,food,kcal,protein,carbs,fat FROM entries WHERE date BETWEEN ? AND ? ORDER BY date,id")?;
+        let rows=stmt.query_map([p.start,p.end],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"date":r.get::<_,String>(1)?,"food":r.get::<_,String>(2)?,"kcal":r.get::<_,f64>(3)?,"protein_g":r.get::<_,f64>(4)?,"carbs_g":r.get::<_,f64>(5)?,"fat_g":r.get::<_,f64>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!(rows))
+    }
+}
+#[tool_router]
+impl MacroLog {
+    #[tool(description = "Record one portion with its total calories and macronutrients.")]
+    fn log_food(&self, Parameters(e): Parameters<Entry>) -> Result<String, String> {
+        reply(self.insert(e))
+    }
+    #[tool(description = "Read food entries over an inclusive calendar date range.")]
+    fn list_entries(&self, Parameters(p): Parameters<Period>) -> Result<String, String> {
+        reply(self.list(p))
+    }
+    #[tool(description = "Delete a food log entry by its id.")]
+    fn delete_entry(&self, Parameters(e): Parameters<EntryId>) -> Result<String, String> {
+        reply((|| {
+            let n = self
+                .conn()?
+                .execute("DELETE FROM entries WHERE id=?", [e.id])?;
+            Ok(json!({"deleted":n}))
+        })())
+    }
+}
+
+#[tool_handler]
+impl ServerHandler for MacroLog {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let app = MacroLog::open(
+        std::env::var_os("MACROMCP_DB")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "macromcp.sqlite".into()),
+    )?;
+    app.serve(rmcp::transport::stdio()).await?.waiting().await?;
+    Ok(())
+}
