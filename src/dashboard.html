@@ -1,0 +1,40 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Food diary · MacroMCP</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#213c30;font:16px/1.5 "Inter",system-ui,sans-serif}header,main{max-width:900px;margin:auto;padding:24px}header,.heading,.day{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid #c7cec4}header strong{letter-spacing:-.04em;font-size:22px}button,input{font:inherit;background:#fff;border:1px solid #adb9ae;border-radius:6px;padding:6px 12px;color:inherit}button{cursor:pointer}h1,h2{font-family:"Instrument Serif",Georgia,serif;font-weight:normal}h1{font-size:clamp(34px,6vw,58px);margin:20px 0}h2{font-size:26px}section{margin-bottom:38px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metric{background:#fff;border:1px solid #d7ded5;padding:16px;border-radius:8px}.metric strong{font-size:24px;display:block}.day{padding:5px 0}.day span:first-child{width:45px}.track{flex:1;background:#e3e7de;border-radius:3px;height:14px;overflow:hidden}.bar{background:#457953;height:100%}.amount{text-align:right;min-width:84px;font-variant-numeric:tabular-nums}table{border-collapse:collapse;width:100%;background:#fff}td,th{padding:10px;text-align:left;border-bottom:1px solid #e0e4dc;white-space:nowrap}.scroll{overflow:auto}#status{color:#705230}@media(max-width:600px){.metrics{grid-template-columns:1fr 1fr}.heading{align-items:start;flex-direction:column}main,header{padding:16px}}
+</style>
+<header><strong>MacroMCP</strong><form action="/logout" method="post"><button>Log out</button></form></header>
+<main><div class="heading"><h1>Food diary</h1><label>Week ending <input type="date" id="end"></label></div>
+<p role="status" id="status"></p><section aria-label="Weekly totals" class="metrics" id="metrics"></section>
+<section><h2>Daily energy</h2><div id="chart"></div></section>
+<section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
+<script>
+const byId=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
+function iso(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function add(parent,tag,text,cls){const el=document.createElement(tag);el.textContent=text;if(cls)el.className=cls;parent.append(el);return el}
+let generation=0;
+async function render(){
+ const version=++generation;
+ const end=byId('end').value;if(!end)return;
+ const date=new Date(end+'T12:00:00');date.setDate(date.getDate()-6);
+ const days=new Map();for(let i=0;i<7;i++){days.set(iso(date),0);date.setDate(date.getDate()+1)}
+ for(const id of ['metrics','chart','entries'])byId(id).replaceChildren();
+ byId('status').textContent='Loading food log…';
+ try{
+  const response=await fetch('/api/entries?'+new URLSearchParams({start:days.keys().next().value,end}));
+  if(response.redirected){location.assign('/login');return}
+  if(!response.ok)throw Error();const items=await response.json();if(version!==generation)return;
+  const fields=[['kcal','Energy','kcal'],['protein_g','Protein','g'],['carbs_g','Carbs','g'],['fat_g','Fat','g']];
+  for(const [key,label,unit] of fields){const card=add(byId('metrics'),'div',label,'metric');add(card,'strong',fmt.format(items.reduce((n,i)=>n+i[key],0))+' '+unit)}
+  for(const i of items){days.set(i.date,days.get(i.date)+i.kcal)}
+  const peak=Math.max(1,...days.values());
+  for(const [date,total] of days){
+   const row=add(byId('chart'),'div','','day');add(row,'span',new Date(date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'}));
+   const track=add(row,'div','','track');add(track,'div','','bar').style.width=(100*total/peak)+'%';add(row,'span',fmt.format(total)+' kcal','amount')
+  }
+  for(const i of items.reverse()){const row=add(byId('entries'),'tr','');for(const v of [i.date,i.food,...fields.map(([key])=>fmt.format(i[key]))])add(row,'td',v)}
+  byId('status').textContent=items.length?'':'No food logged for this week.';
+ }catch{if(version===generation)byId('status').textContent='Could not load your food log. Refresh to try again.'}
+}
+byId('end').value=iso(new Date());byId('end').addEventListener('change',render);render();
+</script></html>
