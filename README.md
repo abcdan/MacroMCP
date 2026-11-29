@@ -1,0 +1,2 @@
+# MacroMCP
+Track your macros
