@@ -1,5 +1,7 @@
+use rmcp::{RoleServer, service::RequestContext};
 mod products;
 mod recipes;
+mod suggestions;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
 use products::{Portion, Search};
@@ -60,6 +62,7 @@ impl MacroLog {
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
         products::init(&app.conn()?)?;
         recipes::init(&app.conn()?)?;
+        suggestions::init(&app.conn()?)?;
         Ok(app)
     }
     fn conn(&self) -> Result<Connection> {
@@ -103,6 +106,29 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(description = "Save or edit a suggestion linked to a recipe or ingredient.")]
+    fn save_suggestion(
+        &self,
+        Parameters(input): Parameters<suggestions::Save>,
+    ) -> Result<String, String> {
+        reply(self.save_idea(input))
+    }
+    #[tool(description = "Read saved suggestions for a recipe ID.")]
+    fn list_suggestions(
+        &self,
+        Parameters(input): Parameters<recipes::Id>,
+    ) -> Result<String, String> {
+        reply(self.ideas(input.id))
+    }
+    #[tool(description = "Remove a suggestion by its suggestion ID.")]
+    fn delete_suggestion(
+        &self,
+        Parameters(input): Parameters<recipes::Id>,
+    ) -> Result<String, String> {
+        reply(self.conn().and_then(|c| {
+            Ok(json!({"deleted":c.execute("DELETE FROM suggestions WHERE id=?",[input.id])?}))
+        }))
+    }
     #[tool(
         description = "Create or import a recipe. Edit by sending its ID, latest revision and revised recipe."
     )]
@@ -157,10 +183,16 @@ impl MacroLog {
     }
 }
 
+#[rmcp::prompt_handler]
 #[tool_handler]
 impl ServerHandler for MacroLog {
     fn get_info(&self) -> ServerInfo {
-        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+        ServerInfo::new(
+            ServerCapabilities::builder()
+                .enable_prompts()
+                .enable_tools()
+                .build(),
+        )
     }
 }
 
@@ -173,4 +205,17 @@ async fn main() -> Result<()> {
     )?;
     app.serve(rmcp::transport::stdio()).await?.waiting().await?;
     Ok(())
+}
+
+use rmcp::{prompt, prompt_router};
+
+const GUIDANCE: &str = "Ask whether the user would like healthy meal or ingredient suggestions. If they agree, ask about their preferences, allergies and available ingredients. Search for suitable options yourself using search_products and available recipe or web search tools. Check product labels and explain how the options fit what the user asked for. Offer to save a suggestion alongside its recipe or ingredient. Keep the original recipe until the user asks to edit it.";
+#[prompt_router]
+impl MacroLog {
+    #[prompt(
+        description = "Ask about preferences and search for healthy recipe or ingredient ideas."
+    )]
+    async fn healthy_suggestions(&self) -> Vec<PromptMessage> {
+        vec![PromptMessage::new_text(PromptMessageRole::User, GUIDANCE)]
+    }
 }
