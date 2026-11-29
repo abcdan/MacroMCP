@@ -42,6 +42,14 @@ with tempfile.TemporaryDirectory() as directory:
         shared = call("share_recipe", {"id":saved["id"]})
         assert shared["recipe"]["servings"] == 2
         assert call("save_recipe", shared)["id"] != saved["id"]
+        target = {"recipe_id":saved["id"],"ingredient_key":"kwark","text":"Try plain kwark."}
+        idea = call("save_suggestion",target)
+        call("save_suggestion",{**idea,**target,"text":"Compare plain kwark labels."})
+        assert call("list_suggestions",{"id":saved["id"]})[0]["text"].startswith("Compare")
+        assert "suggestions" not in call("share_recipe",{"id":saved["id"]})["recipe"]
+        assert call("delete_suggestion",idea)["deleted"] == 1
+        prompts = rpc("prompts/list", {})["prompts"]
+        assert "search_products" in rpc("prompts/get", {"name":prompts[0]["name"]})["messages"][0]["content"]["text"]
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]
