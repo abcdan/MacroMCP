@@ -1,3 +1,4 @@
+mod oauth;
 use super::*;
 use axum::{
     Form, Router,
@@ -24,6 +25,8 @@ struct Auth {
     secret_hash: [u8; 32],
     sessions: Arc<Mutex<HashMap<String, Instant>>>,
     secure: bool,
+    origin: String,
+    path: PathBuf,
 }
 impl Auth {
     fn matches(&self, candidate: &str) -> bool {
@@ -37,12 +40,25 @@ struct Login {
     secret: String,
 }
 
-async fn login(State(auth): State<Auth>, Form(form): Form<Login>) -> Response {
+#[derive(Deserialize)]
+struct Continuation {
+    resume: Option<String>,
+}
+async fn login(
+    State(auth): State<Auth>,
+    axum::extract::Query(cont): axum::extract::Query<Continuation>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
+    Form(form): Form<Login>,
+) -> Response {
     if !auth.matches(&form.secret) {
         return (
             StatusCode::UNAUTHORIZED,
             Html(
                 include_str!("login.html")
+                    .replace(
+                        "action=\"/login\"",
+                        &format!("action=\"{}\"", oauth::escape(&uri.to_string())),
+                    )
                     .replace("<!--error-->", "<p>Incorrect secret. Try again.</p>"),
             ),
         )
@@ -58,11 +74,18 @@ async fn login(State(auth): State<Auth>, Form(form): Form<Login>) -> Response {
     (
         [(
             header::SET_COOKIE,
-            format!(
-                "macro_session={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200{secure}"
-            ),
+            format!("macro_session={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200{secure}"),
         )],
-        Redirect::to("/"),
+        Redirect::to(
+            cont.resume
+                .as_deref()
+                .filter(|s| {
+                    s.starts_with("/oauth/authorize?")
+                        && s.is_ascii()
+                        && !s.bytes().any(|b| b.is_ascii_control())
+                })
+                .unwrap_or("/"),
+        ),
     )
         .into_response()
 }
@@ -96,13 +119,13 @@ async fn bearer(State(auth): State<Auth>, req: Request, next: Next) -> Response 
         .get(header::AUTHORIZATION)
         .and_then(|h| h.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|v| auth.matches(v));
+        .is_some_and(|v| auth.matches(v) || auth.access(v));
     if valid {
         next.run(req).await
     } else {
         (
             StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, "Bearer")],
+            [(header::WWW_AUTHENTICATE, format!("Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\", scope=\"mcp\"",auth.origin))],
         )
             .into_response()
     }
@@ -114,7 +137,7 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> impl IntoRespon
     (
         [(
             header::SET_COOKIE,
-            "macro_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+            "macro_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0",
         )],
         Redirect::to("/login"),
     )
@@ -129,7 +152,22 @@ pub async fn serve(app: MacroLog) -> Result<()> {
     let domain = std::env::var("MACROMCP_DOMAIN")
         .ok()
         .filter(|v| !v.is_empty());
+    let addr = std::env::var("MACROMCP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+    let origin = match domain.as_ref() {
+        Some(host) => format!("https://{host}"),
+        None => std::env::var("MACROMCP_ORIGIN").unwrap_or_else(|_| format!("http://{addr}")),
+    };
+    let parsed = url::Url::parse(&origin)?;
+    ensure!(
+        parsed.origin().ascii_serialization() == origin
+            && (parsed.scheme() == "https"
+                || matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))),
+        "Set a canonical HTTPS origin or HTTP loopback origin"
+    );
+    oauth::init(&app.conn()?)?;
     let auth = Auth {
+        origin,
+        path: app.db.clone(),
         secret_hash: Sha256::digest(secret.as_bytes()).into(),
         sessions: Default::default(),
         secure: domain.is_some(),
@@ -169,12 +207,13 @@ pub async fn serve(app: MacroLog) -> Result<()> {
             "/login",
             get(|| async { Html(include_str!("login.html")) }).post(login),
         )
+        .merge(oauth::routes())
         .route("/logout", post(logout))
         .with_state(auth)
         .merge(private)
         .merge(mcp)
         .route("/health", get(|| async { "ok" }));
-    let addr = std::env::var("MACROMCP_BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
+
     axum::serve(tokio::net::TcpListener::bind(addr).await?, router).await?;
     Ok(())
 }
