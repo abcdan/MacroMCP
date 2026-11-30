@@ -55,3 +55,5 @@ log_drink accepts label.per100ml or label.per100g containing kcal, protein_g, ca
 The dashboard opens on Today in the diary timezone. Switch to Week for historical totals. Set fluid_ml with set_daily_goals to see remaining fluids alongside calories and macros.
 
 Save named combinations with save_usual_meal, inspect them with list_usual_meals and use log_usual_meal with optional per-item multipliers. Items are logged together and the saved defaults survive one-off changes.
+
+suggest_recipe_portions ranks up to five saved recipes for a date, optionally by meal. It tries half to two servings in half-serving steps, prioritizes staying within calories, then minimizes calorie distance and protein shortfall relative to configured goals. Signed balances show what would remain. Recipes with missing nutrition are listed separately.

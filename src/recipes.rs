@@ -14,6 +14,8 @@ pub struct Ingredient {
 }
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
 pub struct Recipe {
+    /// Optional meal category for recipe suggestions.
+    pub meal: Option<meals::Meal>,
     pub title: String,
     pub servings: u32,
     pub ingredients: Vec<Ingredient>,
