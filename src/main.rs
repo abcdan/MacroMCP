@@ -7,6 +7,7 @@ mod nutrition;
 mod products;
 mod recipes;
 mod suggestions;
+mod usual;
 use anyhow::{Result, ensure};
 use chrono::NaiveDate;
 use products::{Portion, Search};
@@ -78,6 +79,7 @@ impl MacroLog {
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        usual::init(&app.conn()?)?;
         diary::init(&app.conn()?)?;
         drinks::init(&app.conn()?)?;
         meals::init(app.conn()?)?;
@@ -140,6 +142,30 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "List saved usual meals and their item keys, default portions and drinks."
+    )]
+    fn list_usual_meals(&self) -> Result<String, String> {
+        reply(self.usuals())
+    }
+
+    #[tool(
+        description = "Log all saved items atomically, optionally scaling or skipping individual items just for this meal."
+    )]
+    fn log_usual_meal(&self, Parameters(input): Parameters<usual::Log>) -> Result<String, String> {
+        reply(self.write("usual", input, Self::log_usual))
+    }
+
+    #[tool(
+        description = "Create or replace a named usual meal with its default meal label and named products, foods or drinks."
+    )]
+    fn save_usual_meal(
+        &self,
+        Parameters(input): Parameters<usual::Template>,
+    ) -> Result<String, String> {
+        reply(self.save_usual(input))
+    }
+
     #[tool(
         description = "Correct an entry in place by quantity or replacement nutrition totals. Returns recalculated progress."
     )]

@@ -53,3 +53,5 @@ Supply an optional stable request_id on food, recipe, product or drink logs to r
 log_drink accepts label.per100ml or label.per100g containing kcal, protein_g, carbs_g and fat_g, or a cached barcode. A weight-based label requires measured grams. Drink and nutrition entries are linked for corrections and deletion.
 
 The dashboard opens on Today in the diary timezone. Switch to Week for historical totals. Set fluid_ml with set_daily_goals to see remaining fluids alongside calories and macros.
+
+Save named combinations with save_usual_meal, inspect them with list_usual_meals and use log_usual_meal with optional per-item multipliers. Items are logged together and the saved defaults survive one-off changes.
