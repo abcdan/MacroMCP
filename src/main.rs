@@ -1,3 +1,4 @@
+mod drinks;
 mod goals;
 mod host;
 mod meals;
@@ -73,6 +74,7 @@ impl MacroLog {
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        drinks::init(&app.conn()?)?;
         meals::init(app.conn()?)?;
         goals::init(&app.conn()?)?;
         products::init(&app.conn()?)?;
@@ -135,6 +137,25 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Log a beverage and its consumed volume in milliliters. Returns the updated fluid total for that diary date. Use the food tools separately for any known calories or macros."
+    )]
+    fn log_drink(&self, Parameters(input): Parameters<drinks::Drink>) -> Result<String, String> {
+        reply(self.record_drink(input))
+    }
+    #[tool(
+        description = "Read drink entries, daily fluid totals and the period total in milliliters. Start and end are inclusive."
+    )]
+    fn list_drinks(&self, Parameters(period): Parameters<Period>) -> Result<String, String> {
+        reply(self.drinks_in_period(period))
+    }
+    #[tool(description = "Delete a drink using the ID from log_drink or list_drinks.")]
+    fn delete_drink(&self, Parameters(input): Parameters<EntryId>) -> Result<String, String> {
+        reply(self.conn().and_then(|c| {
+            Ok(json!({"deleted":c.execute("DELETE FROM drinks WHERE id=?",[input.id])?}))
+        }))
+    }
+
     #[tool(
         description = "Assign or correct the meal for an existing food entry by ID. Use unlabeled to clear the label."
     )]

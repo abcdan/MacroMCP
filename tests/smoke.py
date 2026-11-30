@@ -76,6 +76,16 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("get_daily_progress",{"date":day}) == first["daily_progress"]
         call("delete_entry",{"id":first["id"]})
         assert call("set_daily_goals", {"goals":{"kcal":None,"fat_g":None,"carbs_g":None,"protein_g":None}})["goals"] == {}
+        water=call("log_drink",dict(date=day,drink="Water",volume_ml=250))
+        assert water["daily_total_ml"] == 250
+        coffee=call("log_drink",dict(date=day,drink="Coffee",volume_ml=125.5))
+        assert coffee["daily_total_ml"] == 375.5
+        assert call("log_drink",dict(date="2026-11-28",drink="Tea",volume_ml=200))["daily_total_ml"] == 200
+        fluids=call("list_drinks",period)
+        assert fluids["daily_totals_ml"] == {day:375.5} and len(fluids["entries"]) == 2
+        assert call("delete_drink",{"id":water["id"]})["deleted"] == 1
+        assert rpc("tools/call",{"name":"log_drink","arguments":dict(date=day,drink="Coffee",volume_ml=-5)})["isError"]
+        assert call("list_drinks",period)["total_ml"] == 125.5
         recipe = dict(title="Kwark bowl", servings=1, ingredients=[dict(key="kwark",name="Kwark",amount="150 g")], instructions="Stir.")
         saved = call("save_recipe", {"recipe":recipe})
         recipe["servings"] = 2
