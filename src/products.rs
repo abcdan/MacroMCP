@@ -8,8 +8,10 @@ pub struct Search {
     pub query: String,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Portion {
+    /// Reuse this key when retrying the same log operation.
+    pub request_id: Option<String>,
     pub barcode: String,
     pub meal: Option<meals::Meal>,
     /// Local time eaten (HH:MM), when known.
@@ -240,13 +242,12 @@ impl MacroLog {
         cached(&raw, "updated")
     }
 
-    pub fn portion(&self, p: Portion) -> Result<Value> {
+    pub fn portion(&self, c: &Connection, p: Portion) -> Result<Value> {
         ensure!(
             p.grams.is_finite() && p.grams > 0.0,
             "Weight must be positive"
         );
-        let raw: String = self
-            .conn()?
+        let raw: String = c
             .query_row("SELECT data FROM products WHERE code=?", [p.barcode], |r| {
                 r.get(0)
             })
@@ -259,20 +260,32 @@ impl MacroLog {
             })? * p.grams
                 / 100.0)
         };
-        self.insert(Entry {
-            date: p.date,
-            meal: p.meal,
-            local_time: p.local_time,
-            food: format!(
-                "{} ({} g)",
-                item["name"].as_str().context("Missing name")?,
-                p.grams
-            ),
-            kcal: n("kcal")?,
-            protein_g: n("protein_g")?,
-            carbs_g: n("carbs_g")?,
-            fat_g: n("fat_g")?,
-        })
+        let result = self.insert_in(
+            c,
+            Entry {
+                request_id: None,
+                date: p.date,
+                meal: p.meal,
+                local_time: p.local_time,
+                food: format!(
+                    "{} ({} g)",
+                    item["name"].as_str().context("Missing name")?,
+                    p.grams
+                ),
+                kcal: n("kcal")?,
+                protein_g: n("protein_g")?,
+                carbs_g: n("carbs_g")?,
+                fat_g: n("fat_g")?,
+            },
+        )?;
+        diary::remember(
+            c,
+            &result,
+            item["name"].as_str().context("Missing name")?,
+            p.grams,
+            "g",
+        )?;
+        Ok(result)
     }
 }
 

@@ -1,8 +1,10 @@
 use super::*;
 use std::collections::BTreeMap;
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Drink {
+    /// Reuse this key when retrying the same log operation.
+    pub request_id: Option<String>,
     /// Local diary date, YYYY-MM-DD.
     pub date: String,
     /// Name of the beverage, for example water or coffee.
@@ -22,7 +24,7 @@ pub fn init(c: &Connection) -> Result<()> {
 }
 
 impl MacroLog {
-    pub fn record_drink(&self, d: Drink) -> Result<Value> {
+    pub fn record_drink(&self, tx: &Connection, d: Drink) -> Result<Value> {
         date(&d.date)?;
         let name = d.drink.trim();
         ensure!(
@@ -33,8 +35,7 @@ impl MacroLog {
             d.volume_ml.is_finite() && d.volume_ml > 0.0,
             "Supply a positive volume in milliliters"
         );
-        let mut c = self.conn()?;
-        let tx = c.transaction()?;
+
         tx.execute(
             "INSERT INTO drinks(date,drink,volume_ml) VALUES(?,?,?)",
             params![d.date, name, d.volume_ml],
@@ -45,7 +46,7 @@ impl MacroLog {
             [&d.date],
             |r| r.get(0),
         )?;
-        tx.commit()?;
+
         Ok(
             json!({"id":id,"date":d.date,"drink":name,"volume_ml":d.volume_ml,"daily_total_ml":total}),
         )

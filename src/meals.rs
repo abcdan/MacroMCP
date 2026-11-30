@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Meal {
     Breakfast,

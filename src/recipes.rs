@@ -95,8 +95,10 @@ impl MacroLog {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Serving {
+    /// Reuse this key when retrying the same log operation.
+    pub request_id: Option<String>,
     pub id: i64,
     pub servings: f64,
     pub date: String,
@@ -104,19 +106,18 @@ pub struct Serving {
     pub local_time: Option<String>,
 }
 impl MacroLog {
-    pub fn record_recipe(&self, s: Serving) -> Result<Value> {
+    pub fn record_recipe(&self, tx: &Connection, s: Serving) -> Result<Value> {
         ensure!(
             s.servings.is_finite() && s.servings > 0.0,
             "Supply a positive serving count"
         );
-        let mut c = self.conn()?;
-        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let preview = nutrition::preview(&tx, s.id)?;
+        let preview = nutrition::preview(tx, s.id)?;
         let Some(label) = preview.per_serving else {
             return Ok(json!({"logged":false,"missing":preview.missing}));
         };
         let n = label.scaled(s.servings)?;
         let entry = Entry {
+            request_id: None,
             date: s.date,
             meal: s.meal,
             local_time: s.local_time,
@@ -126,9 +127,9 @@ impl MacroLog {
             carbs_g: n.carbs_g,
             fat_g: n.fat_g,
         };
-        let mut out = self.insert_in(&tx, entry)?;
+        let mut out = self.insert_in(tx, entry)?;
         out["logged"] = json!(true);
-        tx.commit()?;
+        diary::remember(tx, &out, &preview.title, s.servings, "servings")?;
         Ok(out)
     }
 }
