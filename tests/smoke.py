@@ -46,7 +46,19 @@ with tempfile.TemporaryDirectory() as directory:
         label = dict(barcode="test",name="Kwark",per_100g=dict(kcal=80,carbs_g=4,protein_g=12,fat_g=1))
         with sqlite3.connect(db) as c:
             c.execute("INSERT INTO products(code,data) VALUES(?,?)",("test",json.dumps(label)))
-        second = call("log_product",dict(date=day,barcode="test",grams=50))
+        second = call("log_product",dict(date=day,barcode="test",grams=50,meal="snack"))
+        def summary():
+            return {m["meal"]:m for m in call("get_meal_summary",period)["meals"]}
+        assert summary()["unlabeled"]["protein_g"] == 10 and summary()["snack"]["kcal"] == 40
+        call("set_entry_meal", {"id":first["id"],"meal":"lunch"})
+        assert set(summary()) == {"lunch","snack"}
+        call("set_entry_meal", {"id":second["id"],"meal":"lunch"})
+        assert summary()["lunch"] == dict(meal="lunch",entries=2,kcal=100,protein_g=16,carbs_g=6,fat_g=.5)
+        call("set_entry_meal", {"id":first["id"],"meal":"unlabeled"})
+        assert call("list_entries", period)[0]["meal"] is None
+        extra = call("log_food",{**food,"meal":"breakfast","date":"2026-11-28"})
+        assert "breakfast" not in summary()
+        call("delete_entry",{"id":extra["id"]})
         progress = second["daily_progress"]
         assert progress["goals"]["kcal"]["status"] == "reached"
         assert progress["goals"]["protein_g"] == dict(target=15,status="over",remaining=0,over_by=1)

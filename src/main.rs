@@ -1,5 +1,6 @@
 mod goals;
 mod host;
+mod meals;
 mod products;
 mod recipes;
 mod suggestions;
@@ -25,6 +26,8 @@ struct Entry {
     /// Local calendar date, YYYY-MM-DD.
     date: String,
     food: String,
+    /// Optional meal label for this portion.
+    meal: Option<meals::Meal>,
     /// Calories and grams are totals for the portion eaten.
     kcal: f64,
     protein_g: f64,
@@ -61,6 +64,7 @@ impl MacroLog {
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        meals::init(app.conn()?)?;
         goals::init(&app.conn()?)?;
         products::init(&app.conn()?)?;
         recipes::init(&app.conn()?)?;
@@ -87,14 +91,15 @@ impl MacroLog {
         let mut c = self.conn()?;
         let tx = c.transaction()?;
         tx.execute(
-            "INSERT INTO entries(date,food,kcal,protein,carbs,fat) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO entries(date,food,kcal,protein,carbs,fat,meal) VALUES(?,?,?,?,?,?,?)",
             params![
                 e.date,
                 e.food.trim(),
                 e.kcal,
                 e.protein_g,
                 e.carbs_g,
-                e.fat_g
+                e.fat_g,
+                e.meal.as_ref().and_then(meals::Meal::label)
             ],
         )?;
         let mut response = json!({"id":tx.last_insert_rowid()});
@@ -108,13 +113,29 @@ impl MacroLog {
     fn list(&self, p: Period) -> Result<Value> {
         ensure!(date(&p.start)? <= date(&p.end)?, "End must follow start");
         let c = self.conn()?;
-        let mut stmt=c.prepare("SELECT id,date,food,kcal,protein,carbs,fat FROM entries WHERE date BETWEEN ? AND ? ORDER BY date,id")?;
-        let rows=stmt.query_map([p.start,p.end],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"date":r.get::<_,String>(1)?,"food":r.get::<_,String>(2)?,"kcal":r.get::<_,f64>(3)?,"protein_g":r.get::<_,f64>(4)?,"carbs_g":r.get::<_,f64>(5)?,"fat_g":r.get::<_,f64>(6)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut stmt=c.prepare("SELECT id,date,food,kcal,protein,carbs,fat,meal FROM entries WHERE date BETWEEN ? AND ? ORDER BY date,id")?;
+        let rows=stmt.query_map([p.start,p.end],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"date":r.get::<_,String>(1)?,"food":r.get::<_,String>(2)?,"kcal":r.get::<_,f64>(3)?,"protein_g":r.get::<_,f64>(4)?,"carbs_g":r.get::<_,f64>(5)?,"fat_g":r.get::<_,f64>(6)?,"meal":r.get::<_,Option<String>>(7)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!(rows))
     }
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Assign or correct the meal for an existing food entry by ID. Use unlabeled to clear the label."
+    )]
+    fn set_entry_meal(
+        &self,
+        Parameters(input): Parameters<meals::LabelEntry>,
+    ) -> Result<String, String> {
+        reply(self.label_entry(input))
+    }
+    #[tool(
+        description = "Compare logged calories, grams of each macro and entry counts by meal over an inclusive date range. Unlabeled entries are counted separately."
+    )]
+    fn get_meal_summary(&self, Parameters(p): Parameters<Period>) -> Result<String, String> {
+        reply(self.meal_summary(p))
+    }
+
     #[tool(
         description = "Set daily kcal, protein_g, carbs_g or fat_g targets for this diary. Supply a goals object with just the metrics to change. A null value removes that target."
     )]
