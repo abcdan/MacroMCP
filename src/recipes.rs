@@ -94,3 +94,41 @@ impl MacroLog {
         Ok(json!(q.query_map([],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"revision":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?})))?.collect::<rusqlite::Result<Vec<_>>>()?))
     }
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct Serving {
+    pub id: i64,
+    pub servings: f64,
+    pub date: String,
+    pub meal: Option<meals::Meal>,
+    pub local_time: Option<String>,
+}
+impl MacroLog {
+    pub fn record_recipe(&self, s: Serving) -> Result<Value> {
+        ensure!(
+            s.servings.is_finite() && s.servings > 0.0,
+            "Supply a positive serving count"
+        );
+        let mut c = self.conn()?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let preview = nutrition::preview(&tx, s.id)?;
+        let Some(label) = preview.per_serving else {
+            return Ok(json!({"logged":false,"missing":preview.missing}));
+        };
+        let n = label.scaled(s.servings)?;
+        let entry = Entry {
+            date: s.date,
+            meal: s.meal,
+            local_time: s.local_time,
+            food: format!("{} ({} servings)", preview.title, s.servings),
+            kcal: n.kcal,
+            protein_g: n.protein_g,
+            carbs_g: n.carbs_g,
+            fat_g: n.fat_g,
+        };
+        let mut out = self.insert_in(&tx, entry)?;
+        out["logged"] = json!(true);
+        tx.commit()?;
+        Ok(out)
+    }
+}
