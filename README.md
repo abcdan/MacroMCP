@@ -27,3 +27,9 @@ Give your OAuth-capable MCP client the hosted URL ending in `/mcp` and choose OA
 MacroMCP supports authorization code with S256 PKCE for public and confidential clients. Access tokens last one hour. Refresh tokens rotate on use and expire after 30 days. Credentials survive container restarts in SQLite; rotating the dashboard secret invalidates issued tokens. Use the configured HTTPS hostname in Dokploy, or the exact loopback URL printed in the local setup instructions. For a custom local port mapping set `MACROMCP_ORIGIN` to its external loopback origin.
 
 Open **Connected agents** in the dashboard to review approved clients and their callbacks. **Disconnect** invalidates the selected client’s access tokens, refresh tokens and pending approvals immediately. The client can request fresh consent later.
+
+### Daily calorie and macro goals
+
+Ask your agent to set a daily calorie, protein, carbohydrate or fat goal. For example, calling `set_daily_goals` with `{"goals":{"kcal":2000,"protein_g":120}}` sets those two targets. Omit a metric to keep its value or send `null` to remove its target. Goals belong to this single-user diary and apply across its connected agents.
+
+With a goal configured, both `log_food` and `log_product` return the entry ID and `daily_progress` for the entry’s calendar date. Each configured metric reports its target, status (`below`, `reached`, or `over`), amount remaining and amount over. Logging continues after a target is exceeded. Use `get_daily_progress` with `{"date":"2026-11-30"}` to check totals at any time. It compares the selected day with your current goals, including after edits or deletions.

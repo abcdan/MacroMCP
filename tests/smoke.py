@@ -1,6 +1,7 @@
 """Exercise the real stdio transport with an isolated database. Run after cargo build."""
 import json
 import os
+import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
@@ -34,6 +35,30 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_entries", period)[0]["food"] == "Kwark"
         assert call("delete_entry", item)["deleted"] == 1
         assert call("list_entries", period) == []
+        # Select targets independently, then cross them using both logging paths.
+        goals = {"kcal":100, "protein_g":15, "fat_g":0}
+        assert call("set_daily_goals", {"goals":goals})["goals"] == goals
+        assert call("set_daily_goals", {"goals":{"carbs_g":8}})["goals"]["kcal"] == 100
+        food = dict(date=day, food="Kwark", kcal=60, carbs_g=4, protein_g=10, fat_g=0)
+        first = call("log_food", food)
+        assert first["daily_progress"]["goals"]["kcal"]["remaining"] == 40
+        assert first["daily_progress"]["goals"]["fat_g"]["status"] == "reached"
+        label = dict(barcode="test",name="Kwark",per_100g=dict(kcal=80,carbs_g=4,protein_g=12,fat_g=1))
+        with sqlite3.connect(db) as c:
+            c.execute("INSERT INTO products(code,data) VALUES(?,?)",("test",json.dumps(label)))
+        second = call("log_product",dict(date=day,barcode="test",grams=50))
+        progress = second["daily_progress"]
+        assert progress["goals"]["kcal"]["status"] == "reached"
+        assert progress["goals"]["protein_g"] == dict(target=15,status="over",remaining=0,over_by=1)
+        assert progress["goals"]["carbs_g"]["remaining"] == 2
+        assert call("get_daily_progress",{"date":day}) == progress
+        assert call("get_daily_progress",{"date":"2026-11-30"})["consumed"]["kcal"] == 0
+        invalid = rpc("tools/call", {"name":"set_daily_goals","arguments":{"goals":{"kcal":80,"protein_g":-1}}})
+        assert invalid["isError"] and call("get_daily_progress",{"date":day}) == progress
+        assert call("delete_entry",{"id":second["id"]})["deleted"] == 1
+        assert call("get_daily_progress",{"date":day}) == first["daily_progress"]
+        call("delete_entry",{"id":first["id"]})
+        assert call("set_daily_goals", {"goals":{"kcal":None,"fat_g":None,"carbs_g":None,"protein_g":None}})["goals"] == {}
         recipe = dict(title="Kwark bowl", servings=1, ingredients=[dict(key="kwark",name="Kwark",amount="150 g")], instructions="Stir.")
         saved = call("save_recipe", {"recipe":recipe})
         recipe["servings"] = 2

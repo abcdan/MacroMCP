@@ -1,3 +1,4 @@
+mod goals;
 mod host;
 mod products;
 mod recipes;
@@ -60,6 +61,7 @@ impl MacroLog {
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        goals::init(&app.conn()?)?;
         products::init(&app.conn()?)?;
         recipes::init(&app.conn()?)?;
         suggestions::init(&app.conn()?)?;
@@ -82,8 +84,9 @@ impl MacroLog {
                 .all(|n| n.is_finite() && *n >= 0.0),
             "Nutrition must be finite and nonnegative"
         );
-        let c = self.conn()?;
-        c.execute(
+        let mut c = self.conn()?;
+        let tx = c.transaction()?;
+        tx.execute(
             "INSERT INTO entries(date,food,kcal,protein,carbs,fat) VALUES(?,?,?,?,?,?)",
             params![
                 e.date,
@@ -94,7 +97,13 @@ impl MacroLog {
                 e.fat_g
             ],
         )?;
-        Ok(json!({"id":c.last_insert_rowid()}))
+        let mut response = json!({"id":tx.last_insert_rowid()});
+        let progress = goals::progress(&tx, &e.date)?;
+        if progress["goals"].as_object().is_some_and(|g| !g.is_empty()) {
+            response["daily_progress"] = progress;
+        }
+        tx.commit()?;
+        Ok(response)
     }
     fn list(&self, p: Period) -> Result<Value> {
         ensure!(date(&p.start)? <= date(&p.end)?, "End must follow start");
@@ -106,6 +115,25 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Set daily kcal, protein_g, carbs_g or fat_g targets for this diary. Supply a goals object with just the metrics to change. A null value removes that target."
+    )]
+    fn set_daily_goals(
+        &self,
+        Parameters(update): Parameters<goals::Update>,
+    ) -> Result<String, String> {
+        reply(self.update_goals(update))
+    }
+    #[tool(
+        description = "Read totals for a diary date and compare them with the currently configured daily targets. Reports below, reached or over and the amount remaining or over."
+    )]
+    fn get_daily_progress(
+        &self,
+        Parameters(day): Parameters<goals::Day>,
+    ) -> Result<String, String> {
+        reply(self.read_progress(day))
+    }
+
     #[tool(description = "Save or edit a suggestion linked to a recipe or ingredient.")]
     fn save_suggestion(
         &self,
@@ -159,12 +187,14 @@ impl MacroLog {
         reply(self.search(s).await)
     }
     #[tool(
-        description = "Log a weighed portion using the cached product barcode returned by search_products."
+        description = "Log a weighed portion using the cached product barcode returned by search_products. Returns daily progress when goals are set."
     )]
     fn log_product(&self, Parameters(p): Parameters<Portion>) -> Result<String, String> {
         reply(self.portion(p))
     }
-    #[tool(description = "Record one portion with its total calories and macronutrients.")]
+    #[tool(
+        description = "Record one portion with its total calories and macronutrients. Returns daily progress when goals are set."
+    )]
     fn log_food(&self, Parameters(e): Parameters<Entry>) -> Result<String, String> {
         reply(self.insert(e))
     }
