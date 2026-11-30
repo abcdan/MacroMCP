@@ -11,6 +11,19 @@ pub struct Drink {
     pub drink: String,
     /// Consumed volume in milliliters.
     pub volume_ml: f64,
+    pub label: Option<DrinkLabel>,
+    /// Optional cached product barcode, as an alternative to label.
+    pub barcode: Option<String>,
+    /// Actual weight consumed, required for labels measured per 100 g.
+    pub grams: Option<f64>,
+    pub meal: Option<meals::Meal>,
+}
+
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DrinkLabel {
+    Per100ml(nutrition::Nutrition),
+    Per100g(nutrition::Nutrition),
 }
 
 pub fn init(c: &Connection) -> Result<()> {
@@ -18,7 +31,11 @@ pub fn init(c: &Connection) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS drinks(
         id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, drink TEXT NOT NULL,
         volume_ml REAL NOT NULL CHECK(volume_ml>0));
-        CREATE INDEX IF NOT EXISTS drinks_date ON drinks(date);",
+        CREATE INDEX IF NOT EXISTS drinks_date ON drinks(date);
+        CREATE TABLE IF NOT EXISTS drink_entries(drink_id INTEGER PRIMARY KEY REFERENCES drinks(id) ON DELETE CASCADE,
+        entry_id INTEGER UNIQUE NOT NULL REFERENCES entries(id) ON DELETE CASCADE,label TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS delete_linked_drink AFTER DELETE ON drink_entries BEGIN
+        DELETE FROM drinks WHERE id=OLD.drink_id; DELETE FROM entries WHERE id=OLD.entry_id; END;",
     )?;
     Ok(())
 }
@@ -41,15 +58,71 @@ impl MacroLog {
             params![d.date, name, d.volume_ml],
         )?;
         let id = tx.last_insert_rowid();
+        ensure!(
+            d.label.is_none() || d.barcode.is_none(),
+            "Supply either a barcode or a label"
+        );
+        let label = if let Some(code) = d.barcode {
+            let raw: String =
+                tx.query_row("SELECT data FROM products WHERE code=?", [code], |r| {
+                    r.get(0)
+                })?;
+            let item: Value = serde_json::from_str(&raw)?;
+            Some(if item["per_100ml"].is_object() {
+                DrinkLabel::Per100ml(serde_json::from_value(item["per_100ml"].clone())?)
+            } else {
+                DrinkLabel::Per100g(serde_json::from_value(item["per_100g"].clone())?)
+            })
+        } else {
+            d.label
+        };
+        let mut response = json!({"id":id,"date":d.date,"drink":name,"volume_ml":d.volume_ml});
+        if let Some(label) = label {
+            let (values, quantity) = match &label {
+                DrinkLabel::Per100ml(n) => (*n, d.volume_ml),
+                DrinkLabel::Per100g(n) => (
+                    *n,
+                    d.grams.ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "This label requires actual consumed grams as well as fluid mL"
+                        )
+                    })?,
+                ),
+            };
+            ensure!(
+                values.valid() && quantity.is_finite() && quantity > 0.0,
+                "Invalid label or quantity"
+            );
+            let n = values.scaled(quantity / 100.0)?;
+            let entry = self.insert_in(
+                tx,
+                Entry {
+                    date: d.date.clone(),
+                    food: format!("{name} ({} mL)", d.volume_ml),
+                    meal: d.meal,
+                    local_time: None,
+                    request_id: None,
+                    kcal: n.kcal,
+                    protein_g: n.protein_g,
+                    carbs_g: n.carbs_g,
+                    fat_g: n.fat_g,
+                },
+            )?;
+            diary::remember(tx, &entry, name, d.volume_ml, "mL")?;
+            tx.execute(
+                "INSERT INTO drink_entries VALUES(?,?,?)",
+                params![id, entry["id"].as_i64(), serde_json::to_string(&label)?],
+            )?;
+            response["food_entry"] = entry;
+        }
         let total: f64 = tx.query_row(
             "SELECT total(volume_ml) FROM drinks WHERE date=?",
             [&d.date],
             |r| r.get(0),
         )?;
 
-        Ok(
-            json!({"id":id,"date":d.date,"drink":name,"volume_ml":d.volume_ml,"daily_total_ml":total}),
-        )
+        response["daily_total_ml"] = json!(total);
+        Ok(response)
     }
 
     pub fn drinks_in_period(&self, p: Period) -> Result<Value> {

@@ -42,10 +42,12 @@ Both food logging tools accept an optional local eating time (`local_time`, HH:M
 
 ### Drinks and fluids
 
-Ask your agent to log a drink, for example 250 mL of water. `log_drink` takes the diary date, beverage name and `volume_ml` and returns the running daily total. `list_drinks` returns the entries and daily and period totals for an inclusive date range. Use `delete_drink` to remove a mistaken entry by its drink ID. The dashboard shows daily fluid volumes and the selected week’s total. To count a drink’s nutritional content toward macro goals, also log its known nutrition with `log_food` or `log_product`.
+Ask your agent to log a drink, for example 250 mL of water. `log_drink` takes the diary date, beverage name and `volume_ml` and returns the running daily total. `list_drinks` returns the entries and daily and period totals for an inclusive date range. Use `delete_drink` to remove a mistaken entry by its drink ID. The dashboard shows daily fluid volumes and the selected week’s total. Include its label or cached barcode to count beverage nutrition in the same operation.
 
 Recipe ingredients accept optional grams and per_100g nutrition. preview_recipe uses a supplied label or a cached barcode and identifies ingredients that still need measurements.
 
 Use log_recipe with the recipe ID, diary date and number of servings. It snapshots portion totals and supports meal labels and daily goal feedback.
 
 Supply an optional stable request_id on food, recipe, product or drink logs to replay the original result safely. correct_entry rescales measured portions by absolute amount or accepts replacement nutrition totals for any food entry.
+
+log_drink accepts label.per100ml or label.per100g containing kcal, protein_g, carbs_g and fat_g, or a cached barcode. A weight-based label requires measured grams. Drink and nutrition entries are linked for corrections and deletion.

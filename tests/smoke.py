@@ -116,6 +116,14 @@ with tempfile.TemporaryDirectory() as directory:
         assert fixed["nutrition"]["kcal"]==200 and len(call("list_entries",period))==1
         assert rpc("tools/call",{"name":"log_product","arguments":{**args,"grams":30}})["isError"]
         call("delete_entry",{"id":entry["id"]})
+        milk=call("log_drink",dict(date=day,drink="Milk",volume_ml=300,label={"per100ml":label["per_100g"]}))
+        assert call("get_daily_progress",{"date":day})["consumed"]["kcal"]==240
+        call("correct_entry",dict(id=milk["food_entry"]["id"],amount=150))
+        assert call("list_drinks",period)["total_ml"]==275.5
+        call("delete_drink",{"id":milk["id"]})
+        assert call("list_entries",period)==[]
+        assert rpc("tools/call",{"name":"log_drink","arguments":dict(date=day,drink="Milk",volume_ml=300,barcode="test")})["isError"]
+        assert call("list_drinks",period)["total_ml"]==125.5
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

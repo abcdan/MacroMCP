@@ -112,6 +112,7 @@ impl MacroLog {
                 "UPDATE entry_portions SET amount=? WHERE entry_id=?",
                 params![amount, input.id],
             )?;
+            c.execute("UPDATE drinks SET volume_ml=? WHERE id=(SELECT drink_id FROM drink_entries WHERE entry_id=?)",params![amount,input.id])?;
             old.scaled(amount / previous)?
         } else {
             input.nutrition.unwrap()
