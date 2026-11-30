@@ -51,3 +51,5 @@ Use log_recipe with the recipe ID, diary date and number of servings. It snapsho
 Supply an optional stable request_id on food, recipe, product or drink logs to replay the original result safely. correct_entry rescales measured portions by absolute amount or accepts replacement nutrition totals for any food entry.
 
 log_drink accepts label.per100ml or label.per100g containing kcal, protein_g, carbs_g and fat_g, or a cached barcode. A weight-based label requires measured grams. Drink and nutrition entries are linked for corrections and deletion.
+
+The dashboard opens on Today in the diary timezone. Switch to Week for historical totals. Set fluid_ml with set_daily_goals to see remaining fluids alongside calories and macros.

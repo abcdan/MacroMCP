@@ -206,7 +206,7 @@ impl MacroLog {
     }
 
     #[tool(
-        description = "Set daily kcal, protein_g, carbs_g or fat_g targets for this diary. Supply a goals object with just the metrics to change. A null value removes that target."
+        description = "Set daily kcal, protein_g, carbs_g, fat_g or fluid_ml targets for this diary. Supply a goals object with just the metrics to change. A null value removes that target."
     )]
     fn set_daily_goals(
         &self,

@@ -124,6 +124,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_entries",period)==[]
         assert rpc("tools/call",{"name":"log_drink","arguments":dict(date=day,drink="Milk",volume_ml=300,barcode="test")})["isError"]
         assert call("list_drinks",period)["total_ml"]==125.5
+        call("set_daily_goals",{"goals":{"fluid_ml":1000}})
+        assert call("get_daily_progress",{"date":day})["goals"]["fluid_ml"]["remaining"]==874.5
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]
