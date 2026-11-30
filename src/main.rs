@@ -89,6 +89,13 @@ impl MacroLog {
         Ok(c)
     }
     fn insert(&self, e: Entry) -> Result<Value> {
+        let mut c = self.conn()?;
+        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let result = self.insert_in(&tx, e)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    fn insert_in(&self, tx: &Connection, e: Entry) -> Result<Value> {
         let day = date(&e.date)?;
         let time = e.local_time.as_deref().map(meals::local_time).transpose()?;
         ensure!(
@@ -101,8 +108,6 @@ impl MacroLog {
                 .all(|n| n.is_finite() && *n >= 0.0),
             "Nutrition must be finite and nonnegative"
         );
-        let mut c = self.conn()?;
-        let tx = c.transaction()?;
         tx.execute(
             "INSERT INTO entries(date,food,kcal,protein,carbs,fat,meal) VALUES(?,?,?,?,?,?,?)",
             params![
@@ -121,11 +126,10 @@ impl MacroLog {
             let time = time.or_else(|| (day == now.date_naive()).then_some(now.time()));
             response["meal_follow_up"] = meals::suggestion(time);
         }
-        let progress = goals::progress(&tx, &e.date)?;
+        let progress = goals::progress(tx, &e.date)?;
         if progress["goals"].as_object().is_some_and(|g| !g.is_empty()) {
             response["daily_progress"] = progress;
         }
-        tx.commit()?;
         Ok(response)
     }
     fn list(&self, p: Period) -> Result<Value> {
@@ -138,6 +142,16 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Log a positive number of recipe servings. Incomplete recipes return missing ingredients before any entry is written."
+    )]
+    fn log_recipe(
+        &self,
+        Parameters(input): Parameters<recipes::Serving>,
+    ) -> Result<String, String> {
+        reply(self.record_recipe(input))
+    }
+
     #[tool(
         description = "Preview nutrition per serving. Reports missing weights or labels by ingredient."
     )]

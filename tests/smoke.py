@@ -106,6 +106,9 @@ with tempfile.TemporaryDirectory() as directory:
         recipe["ingredients"][0].update(grams=200,barcode="test")
         saved=call("save_recipe",{**saved,"recipe":recipe})
         assert call("preview_recipe",{"id":saved["id"]})["per_serving"]["kcal"]==80
+        serving=call("log_recipe",dict(id=saved["id"],servings=1.5,date=day,meal="breakfast"))
+        assert serving["logged"] and call("list_entries",period)[0]["kcal"]==120
+        call("delete_entry",{"id":serving["id"]})
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]
