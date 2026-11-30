@@ -102,6 +102,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("delete_suggestion",idea)["deleted"] == 1
         prompts = rpc("prompts/list", {})["prompts"]
         assert "search_products" in rpc("prompts/get", {"name":prompts[0]["name"]})["messages"][0]["content"]["text"]
+        assert call("preview_recipe",{"id":saved["id"]})["missing"][0]["needs"] == ["grams","per_100g"]
+        recipe["ingredients"][0].update(grams=200,barcode="test")
+        saved=call("save_recipe",{**saved,"recipe":recipe})
+        assert call("preview_recipe",{"id":saved["id"]})["per_serving"]["kcal"]==80
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

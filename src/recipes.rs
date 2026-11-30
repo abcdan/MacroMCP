@@ -8,6 +8,8 @@ pub struct Ingredient {
     pub key: String,
     pub name: String,
     pub amount: String,
+    pub grams: Option<f64>,
+    pub per_100g: Option<nutrition::Nutrition>,
     pub barcode: Option<String>,
 }
 #[derive(Deserialize, Serialize, schemars::JsonSchema)]
@@ -42,6 +44,11 @@ impl MacroLog {
         );
         let mut keys = std::collections::HashSet::new();
         for i in &r.ingredients {
+            ensure!(
+                i.grams.is_none_or(|g| g.is_finite() && g > 0.0)
+                    && i.per_100g.is_none_or(|n| n.valid()),
+                "Invalid ingredient weight or label"
+            );
             ensure!(
                 !i.key.trim().is_empty()
                     && keys.insert(&i.key)
