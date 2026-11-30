@@ -109,6 +109,13 @@ with tempfile.TemporaryDirectory() as directory:
         serving=call("log_recipe",dict(id=saved["id"],servings=1.5,date=day,meal="breakfast"))
         assert serving["logged"] and call("list_entries",period)[0]["kcal"]==120
         call("delete_entry",{"id":serving["id"]})
+        args=dict(date=day,grams=150,barcode="test",request_id="retry-portion")
+        entry=call("log_product",args)
+        assert call("log_product",args)==entry
+        fixed=call("correct_entry",dict(id=entry["id"],amount=250))
+        assert fixed["nutrition"]["kcal"]==200 and len(call("list_entries",period))==1
+        assert rpc("tools/call",{"name":"log_product","arguments":{**args,"grams":30}})["isError"]
+        call("delete_entry",{"id":entry["id"]})
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

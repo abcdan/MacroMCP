@@ -1,3 +1,4 @@
+mod diary;
 mod drinks;
 mod goals;
 mod host;
@@ -24,8 +25,10 @@ struct MacroLog {
     timezone: chrono_tz::Tz,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
 struct Entry {
+    /// Reuse this key when retrying the same log operation.
+    pub request_id: Option<String>,
     /// Local calendar date, YYYY-MM-DD.
     date: String,
     food: String,
@@ -75,6 +78,7 @@ impl MacroLog {
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
+        diary::init(&app.conn()?)?;
         drinks::init(&app.conn()?)?;
         meals::init(app.conn()?)?;
         goals::init(&app.conn()?)?;
@@ -85,15 +89,9 @@ impl MacroLog {
     }
     fn conn(&self) -> Result<Connection> {
         let c = Connection::open(&self.db)?;
+        c.pragma_update(None, "foreign_keys", true)?;
         c.busy_timeout(Duration::from_secs(5))?;
         Ok(c)
-    }
-    fn insert(&self, e: Entry) -> Result<Value> {
-        let mut c = self.conn()?;
-        let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let result = self.insert_in(&tx, e)?;
-        tx.commit()?;
-        Ok(result)
     }
     fn insert_in(&self, tx: &Connection, e: Entry) -> Result<Value> {
         let day = date(&e.date)?;
@@ -143,13 +141,23 @@ impl MacroLog {
 #[tool_router]
 impl MacroLog {
     #[tool(
+        description = "Correct an entry in place by quantity or replacement nutrition totals. Returns recalculated progress."
+    )]
+    fn correct_entry(
+        &self,
+        Parameters(input): Parameters<diary::Correction>,
+    ) -> Result<String, String> {
+        reply(self.write("correct", input, Self::correct))
+    }
+
+    #[tool(
         description = "Log a positive number of recipe servings. Incomplete recipes return missing ingredients before any entry is written."
     )]
     fn log_recipe(
         &self,
         Parameters(input): Parameters<recipes::Serving>,
     ) -> Result<String, String> {
-        reply(self.record_recipe(input))
+        reply(self.write("recipe", input, Self::record_recipe))
     }
 
     #[tool(
@@ -166,7 +174,7 @@ impl MacroLog {
         description = "Log a beverage and its consumed volume in milliliters. Returns the updated fluid total for that diary date. Use the food tools separately for any known calories or macros."
     )]
     fn log_drink(&self, Parameters(input): Parameters<drinks::Drink>) -> Result<String, String> {
-        reply(self.record_drink(input))
+        reply(self.write("drink", input, Self::record_drink))
     }
     #[tool(
         description = "Read drink entries, daily fluid totals and the period total in milliliters. Start and end are inclusive."
@@ -272,13 +280,13 @@ impl MacroLog {
         description = "Log a weighed portion using the cached product barcode returned by search_products. Use a known meal label directly. If meal_follow_up is returned, ask its question and apply the answer with set_entry_meal to this entry. Returns daily progress when goals are set."
     )]
     fn log_product(&self, Parameters(p): Parameters<Portion>) -> Result<String, String> {
-        reply(self.portion(p))
+        reply(self.write("product", p, Self::portion))
     }
     #[tool(
         description = "Record one portion with its total calories and macronutrients. Use a known meal label directly. If meal_follow_up is returned, ask its question and apply the answer with set_entry_meal to this entry. Returns daily progress when goals are set."
     )]
     fn log_food(&self, Parameters(e): Parameters<Entry>) -> Result<String, String> {
-        reply(self.insert(e))
+        reply(self.write("food", e, Self::insert_in))
     }
     #[tool(description = "Read food entries over an inclusive calendar date range.")]
     fn list_entries(&self, Parameters(p): Parameters<Period>) -> Result<String, String> {

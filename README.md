@@ -47,3 +47,5 @@ Ask your agent to log a drink, for example 250 mL of water. `log_drink` takes th
 Recipe ingredients accept optional grams and per_100g nutrition. preview_recipe uses a supplied label or a cached barcode and identifies ingredients that still need measurements.
 
 Use log_recipe with the recipe ID, diary date and number of servings. It snapshots portion totals and supports meal labels and daily goal feedback.
+
+Supply an optional stable request_id on food, recipe, product or drink logs to replay the original result safely. correct_entry rescales measured portions by absolute amount or accepts replacement nutrition totals for any food entry.
