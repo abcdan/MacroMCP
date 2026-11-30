@@ -11,6 +11,7 @@ pub struct Search {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct Portion {
     pub barcode: String,
+    pub meal: Option<meals::Meal>,
     pub date: String,
     /// Weight eaten in grams.
     pub grams: f64,
@@ -258,6 +259,7 @@ impl MacroLog {
         };
         self.insert(Entry {
             date: p.date,
+            meal: p.meal,
             food: format!(
                 "{} ({} g)",
                 item["name"].as_str().context("Missing name")?,

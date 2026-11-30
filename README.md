@@ -33,3 +33,7 @@ Open **Connected agents** in the dashboard to review approved clients and their 
 Ask your agent to set a daily calorie, protein, carbohydrate or fat goal. For example, calling `set_daily_goals` with `{"goals":{"kcal":2000,"protein_g":120}}` sets those two targets. Omit a metric to keep its value or send `null` to remove its target. Goals belong to this single-user diary and apply across its connected agents.
 
 With a goal configured, both `log_food` and `log_product` return the entry ID and `daily_progress` for the entry’s calendar date. Each configured metric reports its target, status (`below`, `reached`, or `over`), amount remaining and amount over. Logging continues after a target is exceeded. Use `get_daily_progress` with `{"date":"2026-11-30"}` to check totals at any time. It compares the selected day with your current goals, including after edits or deletions.
+
+### Meal insights
+
+Pass an optional `meal` (`breakfast`, `lunch`, `dinner` or `snack`) when calling `log_food` or `log_product`. Use `set_entry_meal` with an entry ID to correct a label, or use `unlabeled` to clear it. Ask “How much protein did I log at breakfast this week?” and your agent can call `get_meal_summary` with the inclusive start and end dates. It returns the number of entries, calories and grams of each macro for each meal represented. The dashboard shows the same breakdown for the selected week. Older entries count toward the unlabeled group and daily goals.

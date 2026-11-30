@@ -6,7 +6,8 @@
 <main><div class="heading"><h1>Food diary</h1><label>Week ending <input type="date" id="end"></label></div>
 <p role="status" id="status"></p><section aria-label="Weekly totals" class="metrics" id="metrics"></section>
 <section><h2>Daily energy</h2><div id="chart"></div></section>
-<section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
+<section id="meal-section" hidden><h2>Weekly totals by meal</h2><div class="scroll"><table><thead><tr><th>Meal</th><th>Entries</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="meals"></tbody></table></div></section>
+<section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
 <script>
 const byId=id=>document.getElementById(id);
 const fmt=new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
@@ -18,7 +19,8 @@ async function render(){
  const end=byId('end').value;if(!end)return;
  const date=new Date(end+'T12:00:00');date.setDate(date.getDate()-6);
  const days=new Map();for(let i=0;i<7;i++){days.set(iso(date),0);date.setDate(date.getDate()+1)}
- for(const id of ['metrics','chart','entries'])byId(id).replaceChildren();
+ for(const id of ['metrics','chart','entries','meals'])byId(id).replaceChildren();
+ byId('meal-section').hidden=true;
  byId('status').textContent='Loading food log…';
  try{
   const response=await fetch('/api/entries?'+new URLSearchParams({start:days.keys().next().value,end}));
@@ -32,7 +34,16 @@ async function render(){
    const row=add(byId('chart'),'div','','day');add(row,'span',new Date(date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'}));
    const track=add(row,'div','','track');add(track,'div','','bar').style.width=(100*total/peak)+'%';add(row,'span',fmt.format(total)+' kcal','amount')
   }
-  for(const i of items.reverse()){const row=add(byId('entries'),'tr','');for(const v of [i.date,i.food,...fields.map(([key])=>fmt.format(i[key]))])add(row,'td',v)}
+  const mealName=meal=>meal ? meal[0].toUpperCase()+meal.slice(1) : 'Unlabeled';
+  for(const meal of ['breakfast','lunch','dinner','snack',null]){
+   const group=items.filter(item=>item.meal===meal);
+   if(!group.length)continue;
+   const row=add(byId('meals'),'tr','');
+   add(row,'th',mealName(meal));add(row,'td',group.length);
+   for(const [key] of fields)add(row,'td',fmt.format(group.reduce((sum,item)=>sum+item[key],0)));
+  }
+  byId('meal-section').hidden=!items.length;
+  for(const i of items.reverse()){const row=add(byId('entries'),'tr','');for(const v of [i.date,i.food,mealName(i.meal),...fields.map(([key])=>fmt.format(i[key]))])add(row,'td',v)}
   byId('status').textContent=items.length?'':'No food logged for this week.';
  }catch{if(version===generation)byId('status').textContent='Could not load your food log. Refresh to try again.'}
 }
