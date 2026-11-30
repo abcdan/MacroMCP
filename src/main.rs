@@ -171,7 +171,7 @@ impl MacroLog {
     }
 
     #[tool(
-        description = "Log a beverage and its consumed volume in milliliters. Returns the updated fluid total for that diary date. Use the food tools separately for any known calories or macros."
+        description = "Log a beverage and its consumed volume in milliliters. Returns the updated fluid total for that diary date. Include a nutrition label or cached barcode to count calories and macros in the same write."
     )]
     fn log_drink(&self, Parameters(input): Parameters<drinks::Drink>) -> Result<String, String> {
         reply(self.write("drink", input, Self::record_drink))

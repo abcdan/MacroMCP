@@ -26,9 +26,9 @@ pub fn init(c: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS products(code TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
     let tx = c.unchecked_transaction()?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < 2 {
+    if version < 3 {
         tx.execute("UPDATE searches SET saved=0", [])?;
-        tx.pragma_update(None, "user_version", 2)?;
+        tx.pragma_update(None, "user_version", 3)?;
     }
     tx.commit()?;
     Ok(())
@@ -44,9 +44,14 @@ fn normalize(hit: &Value) -> Option<Value> {
         .as_array()
         .is_some_and(|cs| cs.iter().any(|c| c == "en:netherlands"));
     let n = &hit["nutriments"];
+    let basis = if hit["nutrition_data_per"] == "100ml" {
+        "per_100ml"
+    } else {
+        "per_100g"
+    };
     Some(
         json!({"barcode":code,"name":name,"brands":hit["brands"],"sold_in_nl":nl,
-        "per_100g":{"kcal":n["energy-kcal_100g"],"protein_g":n["proteins_100g"],"carbs_g":n["carbohydrates_100g"],"fat_g":n["fat_100g"]}}),
+        (basis):{"kcal":n["energy-kcal_100g"],"protein_g":n["proteins_100g"],"carbs_g":n["carbohydrates_100g"],"fat_g":n["fat_100g"]}}),
     )
 }
 
@@ -58,19 +63,29 @@ const LABEL_FIELDS: [(&str, &str); 4] = [
 ];
 
 fn fill_label(item: &mut Value, n: &Value) {
+    let basis = if item["per_100ml"].is_object() {
+        "per_100ml"
+    } else {
+        "per_100g"
+    };
     for (key, field) in LABEL_FIELDS {
-        if item["per_100g"][key].as_f64().is_none()
+        if item[basis][key].as_f64().is_none()
             && let Some(value) = n[field].as_f64()
         {
-            item["per_100g"][key] = json!(value);
+            item[basis][key] = json!(value);
         }
     }
 }
 
 async fn complete_label(client: &reqwest::Client, mut item: Value) -> (Value, bool) {
+    let basis = if item["per_100ml"].is_object() {
+        "per_100ml"
+    } else {
+        "per_100g"
+    };
     if LABEL_FIELDS
         .iter()
-        .all(|(k, _)| item["per_100g"][*k].is_number())
+        .all(|(k, _)| item[basis][*k].is_number())
     {
         return (item, true);
     }
@@ -82,7 +97,7 @@ async fn complete_label(client: &reqwest::Client, mut item: Value) -> (Value, bo
     let lookup = async {
         let response = client
             .get(url)
-            .query(&[("fields", "code,nutriments")])
+            .query(&[("fields", "code,nutriments,nutrition_data_per")])
             .send()
             .await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -93,6 +108,10 @@ async fn complete_label(client: &reqwest::Client, mut item: Value) -> (Value, bo
     .await;
     match lookup {
         Ok(Some(body)) if body["product"]["code"] == code => {
+            if body["product"]["nutrition_data_per"] == "100ml" && !item["per_100ml"].is_object() {
+                let nutrients = item.as_object_mut().unwrap().remove("per_100g");
+                item["per_100ml"] = nutrients.unwrap_or_else(|| json!({}));
+            }
             fill_label(&mut item, &body["product"]["nutriments"]);
             (item, true)
         }
@@ -219,10 +238,14 @@ impl MacroLog {
                     .optional()?;
                 if let Some(raw) = prior {
                     let previous: Value = serde_json::from_str(&raw)?;
+                    let basis = if item["per_100ml"].is_object() {
+                        "per_100ml"
+                    } else {
+                        "per_100g"
+                    };
                     for (key, _) in LABEL_FIELDS {
-                        if item["per_100g"][key].is_null() && previous["per_100g"][key].is_number()
-                        {
-                            item["per_100g"][key] = previous["per_100g"][key].clone();
+                        if item[basis][key].is_null() && previous[basis][key].is_number() {
+                            item[basis][key] = previous[basis][key].clone();
                         }
                     }
                 }
@@ -254,6 +277,10 @@ impl MacroLog {
             .optional()?
             .context("Search for the product before logging it")?;
         let item: Value = serde_json::from_str(&raw)?;
+        ensure!(
+            !item["per_100ml"].is_object(),
+            "Volume-based label: use log_drink with milliliters"
+        );
         let n = |key: &str| -> Result<f64> {
             Ok(item["per_100g"][key].as_f64().with_context(|| {
                 format!("Missing {key} on this label. Use log_food with confirmed totals.")
