@@ -2,6 +2,7 @@ mod drinks;
 mod goals;
 mod host;
 mod meals;
+mod nutrition;
 mod products;
 mod recipes;
 mod suggestions;
@@ -137,6 +138,16 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Preview nutrition per serving. Reports missing weights or labels by ingredient."
+    )]
+    fn preview_recipe(&self, Parameters(input): Parameters<recipes::Id>) -> Result<String, String> {
+        reply(
+            self.conn()
+                .and_then(|c| Ok(json!(nutrition::preview(&c, input.id)?))),
+        )
+    }
+
     #[tool(
         description = "Log a beverage and its consumed volume in milliliters. Returns the updated fluid total for that diary date. Use the food tools separately for any known calories or macros."
     )]
