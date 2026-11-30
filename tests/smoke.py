@@ -133,6 +133,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_usual_meals",{})[0]["items"]["oats"]["grams"]==100
         assert call("list_drinks",period)["total_ml"]==325.5
         call("delete_entry",{"id":batch["items"]["oats"]["id"]})
+        call("set_daily_goals",{"goals":{"kcal":120,"protein_g":18}})
+        fit=call("suggest_recipe_portions",dict(date=day,meal="dinner"))
+        best=fit["suggestions"][0]
+        assert best["recipe_id"]==saved["id"] and best["servings"]==1.5
+        assert best["kcal_left_after"]==0 and best["protein_g_left_after"]==0
+        assert fit["incomplete_recipes"] and call("list_entries",period)==[]
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

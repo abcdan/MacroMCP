@@ -5,6 +5,7 @@ mod host;
 mod meals;
 mod nutrition;
 mod products;
+mod recipe_fit;
 mod recipes;
 mod suggestions;
 mod usual;
@@ -142,6 +143,16 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "On request, rank saved recipes for a diary date against remaining calories and protein. Show portion, nutrition and signed remaining amounts. A negative kcal balance exceeds the target. Unclassified recipes remain eligible."
+    )]
+    fn suggest_recipe_portions(
+        &self,
+        Parameters(input): Parameters<recipe_fit::Query>,
+    ) -> Result<String, String> {
+        reply(self.recipe_fit(input))
+    }
+
     #[tool(
         description = "List saved usual meals and their item keys, default portions and drinks."
     )]
@@ -359,7 +370,7 @@ async fn main() -> Result<()> {
 
 use rmcp::{prompt, prompt_router};
 
-const GUIDANCE: &str = "Ask whether the user would like healthy meal or ingredient suggestions. If they agree, ask about their preferences, allergies and available ingredients. Search for suitable options yourself using search_products and available recipe or web search tools. Check product labels and explain how the options fit what the user asked for. Offer to save a suggestion alongside its recipe or ingredient. Keep the original recipe until the user asks to edit it.";
+const GUIDANCE: &str = "Ask whether the user would like healthy meal or ingredient suggestions. If they agree, ask about their preferences, allergies and available ingredients. If they want a meal that fits their remaining daily goals, use suggest_recipe_portions to compare saved portions and show the numbers. Search for suitable options yourself using search_products and available recipe or web search tools. Check product labels and explain how the options fit what the user asked for. Offer to save a suggestion alongside its recipe or ingredient. Keep the original recipe until the user asks to edit it.";
 #[prompt_router]
 impl MacroLog {
     #[prompt(
