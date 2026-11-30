@@ -8,6 +8,7 @@ pub enum Metric {
     ProteinG,
     CarbsG,
     FatG,
+    FluidMl,
 }
 
 impl Metric {
@@ -17,6 +18,7 @@ impl Metric {
             Self::ProteinG => "protein_g",
             Self::CarbsG => "carbs_g",
             Self::FatG => "fat_g",
+            Self::FluidMl => "fluid_ml",
         }
     }
 }
@@ -77,15 +79,15 @@ impl MacroLog {
 }
 
 pub fn progress(c: &Connection, date: &str) -> Result<Value> {
-    let totals: [f64; 4] = c.query_row(
-        "SELECT total(kcal),total(protein),total(carbs),total(fat) FROM entries WHERE date=?",
+    let totals: [f64; 5] = c.query_row(
+        "SELECT total(kcal),total(protein),total(carbs),total(fat),(SELECT total(volume_ml) FROM drinks WHERE date=?1) FROM entries WHERE date=?1",
         [date],
-        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?]),
+        |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?]),
     )?;
     let goals = targets(c)?;
     let mut consumed = json!({});
     let mut metrics = json!({});
-    for (key, total) in ["kcal", "protein_g", "carbs_g", "fat_g"]
+    for (key, total) in ["kcal", "protein_g", "carbs_g", "fat_g", "fluid_ml"]
         .into_iter()
         .zip(totals)
     {

@@ -42,6 +42,8 @@ with tempfile.TemporaryDirectory() as tmp:
         path="/api/entries?start=2026-11-23&end=2026-11-29"
         assert request("GET",path)[0]==303
         assert json.loads(request("GET",path,headers={"Cookie":cookie})[2])==[]
+        assert request("GET","/api/progress?date=2026-11-29")[0]==303
+        assert json.loads(request("GET","/api/progress?date=2026-11-29",headers={"Cookie":cookie})[2])["consumed"]["fluid_ml"]==0
         fluid_path=path.replace("/entries","/drinks")
         assert request("GET",fluid_path)[0]==303
         assert json.loads(request("GET",fluid_path,headers={"Cookie":cookie})[2])["total_ml"]==0

@@ -188,7 +188,20 @@ pub async fn serve(app: MacroLog) -> Result<()> {
         .nest_service("/mcp", service)
         .layer(middleware::from_fn_with_state(auth.clone(), bearer));
     let private = Router::new()
-        .route("/", get(|| async { Html(include_str!("dashboard.html")) }))
+        .route(
+            "/",
+            get(|State(app): State<MacroLog>| async move {
+                Html(
+                    include_str!("dashboard.html").replace(
+                        "DIARY_TODAY",
+                        &chrono::Utc::now()
+                            .with_timezone(&app.timezone)
+                            .date_naive()
+                            .to_string(),
+                    ),
+                )
+            }),
+        )
         .route(
             "/api/entries",
             get(
@@ -206,6 +219,17 @@ pub async fn serve(app: MacroLog) -> Result<()> {
                 |State(app): State<MacroLog>,
                  axum::extract::Query(p): axum::extract::Query<Period>| async move {
                     app.drinks_in_period(p)
+                        .map(axum::Json)
+                        .map_err(|_| StatusCode::BAD_REQUEST)
+                },
+            ),
+        )
+        .route(
+            "/api/progress",
+            get(
+                |State(app): State<MacroLog>,
+                 axum::extract::Query(day): axum::extract::Query<goals::Day>| async move {
+                    app.read_progress(day)
                         .map(axum::Json)
                         .map_err(|_| StatusCode::BAD_REQUEST)
                 },
