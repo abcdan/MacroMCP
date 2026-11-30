@@ -200,6 +200,17 @@ pub async fn serve(app: MacroLog) -> Result<()> {
                 },
             ),
         )
+        .route(
+            "/api/drinks",
+            get(
+                |State(app): State<MacroLog>,
+                 axum::extract::Query(p): axum::extract::Query<Period>| async move {
+                    app.drinks_in_period(p)
+                        .map(axum::Json)
+                        .map_err(|_| StatusCode::BAD_REQUEST)
+                },
+            ),
+        )
         .with_state(app)
         .layer(middleware::from_fn_with_state(auth.clone(), dashboard_auth));
     let router = Router::new()

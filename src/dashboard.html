@@ -6,6 +6,7 @@
 <main><div class="heading"><h1>Food diary</h1><label>Week ending <input type="date" id="end"></label></div>
 <p role="status" id="status"></p><section aria-label="Weekly totals" class="metrics" id="metrics"></section>
 <section><h2>Daily energy</h2><div id="chart"></div></section>
+<section><h2>Daily fluids</h2><p id="fluid-total"></p><div id="fluids"></div></section>
 <section id="meal-section" hidden><h2>Weekly totals by meal</h2><div class="scroll"><table><thead><tr><th>Meal</th><th>Entries</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="meals"></tbody></table></div></section>
 <section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
 <script>
@@ -19,20 +20,34 @@ async function render(){
  const end=byId('end').value;if(!end)return;
  const date=new Date(end+'T12:00:00');date.setDate(date.getDate()-6);
  const days=new Map();for(let i=0;i<7;i++){days.set(iso(date),0);date.setDate(date.getDate()+1)}
- for(const id of ['metrics','chart','entries','meals'])byId(id).replaceChildren();
+ for(const id of ['metrics','chart','entries','meals','fluids','fluid-total'])byId(id).replaceChildren();
  byId('meal-section').hidden=true;
  byId('status').textContent='Loading food log…';
  try{
-  const response=await fetch('/api/entries?'+new URLSearchParams({start:days.keys().next().value,end}));
-  if(response.redirected){location.assign('/login');return}
-  if(!response.ok)throw Error();const items=await response.json();if(version!==generation)return;
+  const query=new URLSearchParams({start:days.keys().next().value,end});
+  const responses=await Promise.all(['entries','drinks'].map(route=>fetch('/api/'+route+'?'+query)));
+  if(responses.some(r=>r.redirected)){location.assign('/login');return}
+  if(responses.some(r=>!r.ok))throw Error();
+  const [items,drinks]=await Promise.all(responses.map(r=>r.json()));
+  if(version!==generation)return;
+  byId('fluid-total').textContent=drinks.entries.length ? fmt.format(drinks.total_ml)+' mL logged this week' : 'No drinks logged for this week.';
   const fields=[['kcal','Energy','kcal'],['protein_g','Protein','g'],['carbs_g','Carbs','g'],['fat_g','Fat','g']];
   for(const [key,label,unit] of fields){const card=add(byId('metrics'),'div',label,'metric');add(card,'strong',fmt.format(items.reduce((n,i)=>n+i[key],0))+' '+unit)}
   for(const i of items){days.set(i.date,days.get(i.date)+i.kcal)}
-  const peak=Math.max(1,...days.values());
-  for(const [date,total] of days){
-   const row=add(byId('chart'),'div','','day');add(row,'span',new Date(date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'}));
-   const track=add(row,'div','','track');add(track,'div','','bar').style.width=(100*total/peak)+'%';add(row,'span',fmt.format(total)+' kcal','amount')
+  function bars(target,values,unit){
+   const peak=Math.max(1,...values.values());
+   for(const [date,total] of values){
+    const row=add(byId(target),'div','','day');
+    add(row,'span',new Date(date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short'}));
+    const track=add(row,'div','','track');
+    add(track,'div','','bar').style.width=(100*total/peak)+'%';
+    add(row,'span',fmt.format(total)+' '+unit,'amount');
+   }
+  }
+  bars('chart',days,'kcal');
+  if(drinks.entries.length){
+   const fluids=new Map([...days.keys()].map(date=>[date,drinks.daily_totals_ml[date]??0]));
+   bars('fluids',fluids,'mL');
   }
   const mealName=meal=>meal ? meal[0].toUpperCase()+meal.slice(1) : 'Unlabeled';
   for(const meal of ['breakfast','lunch','dinner','snack',null]){
