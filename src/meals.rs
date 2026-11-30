@@ -27,6 +27,31 @@ pub struct LabelEntry {
     pub meal: Meal,
 }
 
+pub fn local_time(value: &str) -> Result<chrono::NaiveTime> {
+    let time = chrono::NaiveTime::parse_from_str(value, "%H:%M")?;
+    ensure!(
+        time.format("%H:%M").to_string() == value,
+        "Use local time in HH:MM format"
+    );
+    Ok(time)
+}
+
+pub fn suggestion(time: Option<chrono::NaiveTime>) -> Value {
+    use chrono::Timelike;
+    let meal = match time.map(|t| t.hour()) {
+        Some(6..=9) => Some("breakfast"),
+        Some(12..=13) => Some("lunch"),
+        Some(18..=20) => Some("dinner"),
+        _ => None,
+    };
+    json!({
+        "local_time":time.map(|t|t.format("%H:%M").to_string()),
+        "suggested_meal":meal,
+        "question":match meal {Some(label)=>format!("Was this {label}?"),None=>"Was this breakfast, lunch, dinner, or a snack?".to_string()},
+        "next_step":"Ask the user, then call set_entry_meal with the existing entry ID and their chosen label."
+    })
+}
+
 pub fn init(mut c: Connection) -> Result<()> {
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(

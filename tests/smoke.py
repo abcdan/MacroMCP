@@ -32,6 +32,10 @@ with tempfile.TemporaryDirectory() as directory:
         day = "2026-11-29"
         item = call("log_food", dict(date=day, food="Kwark", kcal=60, carbs_g=4, protein_g=10, fat_g=0))
         period = dict(start=day, end=day)
+        for t, expected in [("08:45","breakfast"),("12:30","lunch"),("19:15","dinner"),("15:30",None)]:
+            logged = call("log_food", dict(date=day,local_time=t,food="Test",kcal=0,carbs_g=0,protein_g=0,fat_g=0))
+            assert logged["meal_follow_up"]["suggested_meal"] == expected
+            call("delete_entry", {"id":logged["id"]})
         assert call("list_entries", period)[0]["food"] == "Kwark"
         assert call("delete_entry", item)["deleted"] == 1
         assert call("list_entries", period) == []
@@ -47,6 +51,7 @@ with tempfile.TemporaryDirectory() as directory:
         with sqlite3.connect(db) as c:
             c.execute("INSERT INTO products(code,data) VALUES(?,?)",("test",json.dumps(label)))
         second = call("log_product",dict(date=day,barcode="test",grams=50,meal="snack"))
+        assert "meal_follow_up" not in second
         def summary():
             return {m["meal"]:m for m in call("get_meal_summary",period)["meals"]}
         assert summary()["unlabeled"]["protein_g"] == 10 and summary()["snack"]["kcal"] == 40

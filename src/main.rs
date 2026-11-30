@@ -19,6 +19,7 @@ use std::{path::PathBuf, time::Duration};
 #[derive(Clone)]
 struct MacroLog {
     db: PathBuf,
+    timezone: chrono_tz::Tz,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -28,6 +29,8 @@ struct Entry {
     food: String,
     /// Optional meal label for this portion.
     meal: Option<meals::Meal>,
+    /// Local time eaten, HH:MM, when known. For delayed logging supply the actual meal time.
+    local_time: Option<String>,
     /// Calories and grams are totals for the portion eaten.
     kcal: f64,
     protein_g: f64,
@@ -60,7 +63,13 @@ fn reply(r: Result<Value>) -> Result<String, String> {
 
 impl MacroLog {
     fn open(db: PathBuf) -> Result<Self> {
-        let app = Self { db };
+        let timezone = std::env::var("MACROMCP_TIMEZONE")
+            .unwrap_or_else(|_| "Europe/Amsterdam".into())
+            .parse()
+            .map_err(|_| {
+                anyhow::anyhow!("Invalid MACROMCP_TIMEZONE. Use an IANA timezone name.")
+            })?;
+        let app = Self { db, timezone };
         app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
             CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
@@ -77,7 +86,8 @@ impl MacroLog {
         Ok(c)
     }
     fn insert(&self, e: Entry) -> Result<Value> {
-        date(&e.date)?;
+        let day = date(&e.date)?;
+        let time = e.local_time.as_deref().map(meals::local_time).transpose()?;
         ensure!(
             !e.food.trim().is_empty() && e.food.len() <= 300,
             "Supply a food name of up to 300 bytes"
@@ -103,6 +113,11 @@ impl MacroLog {
             ],
         )?;
         let mut response = json!({"id":tx.last_insert_rowid()});
+        if e.meal.is_none() {
+            let now = chrono::Utc::now().with_timezone(&self.timezone);
+            let time = time.or_else(|| (day == now.date_naive()).then_some(now.time()));
+            response["meal_follow_up"] = meals::suggestion(time);
+        }
         let progress = goals::progress(&tx, &e.date)?;
         if progress["goals"].as_object().is_some_and(|g| !g.is_empty()) {
             response["daily_progress"] = progress;
@@ -208,13 +223,13 @@ impl MacroLog {
         reply(self.search(s).await)
     }
     #[tool(
-        description = "Log a weighed portion using the cached product barcode returned by search_products. Returns daily progress when goals are set."
+        description = "Log a weighed portion using the cached product barcode returned by search_products. Use a known meal label directly. If meal_follow_up is returned, ask its question and apply the answer with set_entry_meal to this entry. Returns daily progress when goals are set."
     )]
     fn log_product(&self, Parameters(p): Parameters<Portion>) -> Result<String, String> {
         reply(self.portion(p))
     }
     #[tool(
-        description = "Record one portion with its total calories and macronutrients. Returns daily progress when goals are set."
+        description = "Record one portion with its total calories and macronutrients. Use a known meal label directly. If meal_follow_up is returned, ask its question and apply the answer with set_entry_meal to this entry. Returns daily progress when goals are set."
     )]
     fn log_food(&self, Parameters(e): Parameters<Entry>) -> Result<String, String> {
         reply(self.insert(e))

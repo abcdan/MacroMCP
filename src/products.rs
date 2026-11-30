@@ -12,6 +12,8 @@ pub struct Search {
 pub struct Portion {
     pub barcode: String,
     pub meal: Option<meals::Meal>,
+    /// Local time eaten (HH:MM), when known.
+    pub local_time: Option<String>,
     pub date: String,
     /// Weight eaten in grams.
     pub grams: f64,
@@ -260,6 +262,7 @@ impl MacroLog {
         self.insert(Entry {
             date: p.date,
             meal: p.meal,
+            local_time: p.local_time,
             food: format!(
                 "{} ({} g)",
                 item["name"].as_str().context("Missing name")?,
