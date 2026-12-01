@@ -139,8 +139,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert best["recipe_id"]==saved["id"] and best["servings"]==1.5
         assert best["kcal_left_after"]==0 and best["protein_g_left_after"]==0
         assert fit["incomplete_recipes"] and call("list_entries",period)==[]
-        assert call("lookup_product", {"barcode":"test"})["barcode"] == "test"
+        assert call("lookup_product", {"barcode":"test"})["attribution"]["source_url"]=="https://world.openfoodfacts.org/data"
         call("save_product_label",dict(barcode="test",name="Own kwark",label={"per100g":dict(kcal=90,protein_g=10,carbs_g=8,fat_g=2)}))
+        assert "attribution" not in call("lookup_product",{"barcode":"test"})
         assert call("lookup_product",{"barcode":"test"})["per_100g"]["kcal"]==90
         assert call("remove_product_label",{"barcode":"test"})["removed"]
         assert call("lookup_product",{"barcode":"test"})["per_100g"]["kcal"]==80
@@ -191,6 +192,7 @@ with tempfile.TemporaryDirectory() as directory:
             assert call("get_product_country",{})["country"]==country.upper()
             hits=call("search_products",{"query":"regional"})
             assert hits["cache"]=="fresh" and hits["products"][0]["barcode"]=="region-"+country
+            assert hits["attribution"]["license_url"]=="https://opendatacommons.org/licenses/odbl/1-0/"
             assert len(hits["products"])==2 and hits["products"][0]["sold_in_preferred_country"]
         assert rpc("tools/call",{"name":"set_product_country","arguments":{"country":"ZZ"}})["isError"]
         if os.getenv("TEST_LIVE_SEARCH"):

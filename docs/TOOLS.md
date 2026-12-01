@@ -14,6 +14,8 @@ Use this guide to choose a tool, build its arguments, and understand what change
 | `remove_product_label` | Pass `barcode` to remove its personal override. Future reads use the upstream product when available. Previously logged portions retain their recorded totals. |
 | `recent_products` | Pass `{}`, or filter by `meal` and set `limit` (1–100, default 20). Returns each previously logged barcode with its latest quantity, unit, date and use count. Useful for “my usual kwark portion.” Manual entries without a barcode do not appear. |
 
+Public displays of Open Food Facts results should carry the returned `attribution.notice`, `source_url` and `license_url`. Search responses include catalogue credit even when an individual label has a personal override. [Data notices](../DATA-NOTICES.md)
+
 Label input uses `per100g` or `per100ml`. Product lookup output uses `per_100g` or `per_100ml`. For example, the arguments for saving a package label are:
 
 ```json

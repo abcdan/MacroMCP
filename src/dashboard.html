@@ -8,7 +8,7 @@
 <section id="energy-section"><h2>Daily energy</h2><div id="chart"></div></section>
 <section id="fluid-section"><h2>Daily fluids</h2><p id="fluid-total"></p><div id="fluids"></div></section>
 <section id="meal-section" hidden><h2>Totals by meal</h2><div class="scroll"><table><thead><tr><th>Meal</th><th>Entries</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="meals"></tbody></table></div></section>
-<section id="plan-section" hidden><h2>Planned meals</h2><ul id="plans"></ul></section><section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
+<section id="plan-section" hidden><h2>Planned meals</h2><ul id="plans"></ul></section><section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section><footer><small>Product catalogue contains data from <a href="https://world.openfoodfacts.org/data">Open Food Facts</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License (ODbL) 1.0</a>.</small></footer></main>
 <script>
 const byId=id=>document.getElementById(id);
 const fmt=new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
