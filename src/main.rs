@@ -84,7 +84,13 @@ impl MacroLog {
         diary::init(&app.conn()?)?;
         drinks::init(&app.conn()?)?;
         meals::init(app.conn()?)?;
-        goals::init(&app.conn()?)?;
+        goals::init(
+            &app.conn()?,
+            &chrono::Utc::now()
+                .with_timezone(&timezone)
+                .date_naive()
+                .to_string(),
+        )?;
         products::init(&app.conn()?)?;
         recipes::init(&app.conn()?)?;
         suggestions::init(&app.conn()?)?;

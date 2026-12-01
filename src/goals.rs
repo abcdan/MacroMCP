@@ -25,6 +25,8 @@ impl Metric {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct Update {
+    /// First diary date for these targets. Defaults to today in the diary timezone.
+    pub effective_date: Option<String>,
     /// Set a daily target by metric. Use null to remove it. Omitted metrics keep their targets.
     pub goals: BTreeMap<Metric, Option<f64>>,
 }
@@ -35,15 +37,22 @@ pub struct Day {
     pub date: String,
 }
 
-pub fn init(c: &Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS daily_goals(metric TEXT PRIMARY KEY, target REAL NOT NULL CHECK(target>=0))")?;
+pub fn init(c: &Connection, today: &str) -> Result<()> {
+    let tx = c.unchecked_transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS daily_goals(metric TEXT PRIMARY KEY, target REAL NOT NULL CHECK(target>=0)); CREATE TABLE IF NOT EXISTS goal_history(metric TEXT NOT NULL,day TEXT NOT NULL,target REAL,PRIMARY KEY(metric,day))")?;
+    tx.execute(
+        "INSERT OR IGNORE INTO goal_history SELECT metric,?,target FROM daily_goals",
+        [today],
+    )?;
+    tx.execute("DELETE FROM daily_goals", [])?;
+    tx.commit()?;
     Ok(())
 }
 
-fn targets(c: &Connection) -> Result<BTreeMap<String, f64>> {
-    let mut stmt = c.prepare("SELECT metric,target FROM daily_goals")?;
+fn targets(c: &Connection, day: &str) -> Result<BTreeMap<String, f64>> {
+    let mut stmt = c.prepare("SELECT metric,target FROM (SELECT metric,target,row_number() OVER(PARTITION BY metric ORDER BY day DESC) AS position FROM goal_history WHERE day<=?) WHERE position=1 AND target IS NOT NULL")?;
     Ok(stmt
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([day], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?)
 }
 
@@ -55,20 +64,25 @@ impl MacroLog {
         );
         let mut c = self.conn()?;
         let tx = c.transaction()?;
+        let day = update.effective_date.unwrap_or_else(|| {
+            chrono::Utc::now()
+                .with_timezone(&self.timezone)
+                .date_naive()
+                .to_string()
+        });
+        date(&day)?;
         for (metric, target) in update.goals {
             if let Some(n) = target {
                 ensure!(
                     n.is_finite() && n >= 0.0,
                     "Goals must be finite and nonnegative"
                 );
-                tx.execute("INSERT INTO daily_goals(metric,target) VALUES(?,?) ON CONFLICT(metric) DO UPDATE SET target=excluded.target",params![metric.key(),n])?;
-            } else {
-                tx.execute("DELETE FROM daily_goals WHERE metric=?", [metric.key()])?;
             }
+            tx.execute("INSERT INTO goal_history(metric,day,target) VALUES(?,?,?) ON CONFLICT(metric,day) DO UPDATE SET target=excluded.target",params![metric.key(),day,target])?;
         }
-        let goals = targets(&tx)?;
+        let goals = targets(&tx, &day)?;
         tx.commit()?;
-        Ok(json!({"goals":goals}))
+        Ok(json!({"goals":goals,"effective_date":day}))
     }
     pub fn read_progress(&self, day: Day) -> Result<Value> {
         date(&day.date)?;
@@ -84,7 +98,7 @@ pub fn progress(c: &Connection, date: &str) -> Result<Value> {
         [date],
         |r| Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?]),
     )?;
-    let goals = targets(c)?;
+    let goals = targets(c, date)?;
     let mut consumed = json!({});
     let mut metrics = json!({});
     for (key, total) in ["kcal", "protein_g", "carbs_g", "fat_g", "fluid_ml"]
