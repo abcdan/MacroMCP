@@ -9,6 +9,7 @@ mod products;
 mod recipe_fit;
 mod recipes;
 mod review;
+mod shopping;
 mod suggestions;
 mod usual;
 use anyhow::{Result, ensure};
@@ -152,6 +153,13 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Build a shopping list for pending plans. Weighed ingredients scale with servings. Free-text quantities include their recipe multiplier."
+    )]
+    fn get_shopping_list(&self, Parameters(input): Parameters<Period>) -> Result<String, String> {
+        reply(self.shopping(input))
+    }
+
     #[tool(
         description = "Schedule servings of the current recipe revision and save its ingredients and nutrition."
     )]
