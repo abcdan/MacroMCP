@@ -114,16 +114,27 @@ impl MacroLog {
             "Supply a positive serving count"
         );
         let preview = nutrition::preview(tx, s.id)?;
+        self.insert_servings(tx, preview, s.servings, s.date, s.meal, s.local_time)
+    }
+    pub fn insert_servings(
+        &self,
+        tx: &Connection,
+        preview: nutrition::Preview,
+        servings: f64,
+        date: String,
+        meal: Option<meals::Meal>,
+        local_time: Option<String>,
+    ) -> Result<Value> {
         let Some(label) = preview.per_serving else {
             return Ok(json!({"logged":false,"missing":preview.missing}));
         };
-        let n = label.scaled(s.servings)?;
+        let n = label.scaled(servings)?;
         let entry = Entry {
             request_id: None,
-            date: s.date,
-            meal: s.meal,
-            local_time: s.local_time,
-            food: format!("{} ({} servings)", preview.title, s.servings),
+            date,
+            meal,
+            local_time,
+            food: format!("{} ({} servings)", preview.title, servings),
             kcal: n.kcal,
             protein_g: n.protein_g,
             carbs_g: n.carbs_g,
@@ -131,7 +142,7 @@ impl MacroLog {
         };
         let mut out = self.insert_in(tx, entry)?;
         out["logged"] = json!(true);
-        diary::remember(tx, &out, &preview.title, s.servings, "servings")?;
+        diary::remember(tx, &out, &preview.title, servings, "servings")?;
         Ok(out)
     }
 }
