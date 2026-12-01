@@ -62,7 +62,7 @@ impl MacroLog {
             d.label.is_none() || d.barcode.is_none(),
             "Supply either a barcode or a label"
         );
-        let label = if let Some(code) = d.barcode {
+        let label = if let Some(ref code) = d.barcode {
             let raw: String = tx.query_row(
                 "SELECT data FROM effective_products WHERE code=?",
                 [code],
@@ -114,6 +114,9 @@ impl MacroLog {
                 "INSERT INTO drink_entries VALUES(?,?,?)",
                 params![id, entry["id"].as_i64(), serde_json::to_string(&label)?],
             )?;
+            if let Some(code) = &d.barcode {
+                diary::remember_barcode(tx, &entry, code)?;
+            }
             response["food_entry"] = entry;
         }
         let total: f64 = tx.query_row(

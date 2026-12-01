@@ -144,6 +144,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("lookup_product",{"barcode":"test"})["per_100g"]["kcal"]==90
         assert call("remove_product_label",{"barcode":"test"})["removed"]
         assert call("lookup_product",{"barcode":"test"})["per_100g"]["kcal"]==80
+        counted=call("log_product",dict(date=day,meal="snack",barcode="test",grams=43))
+        assert call("recent_products",{"meal":"snack"})[0]["amount"]==43
+        call("delete_entry",{"id":counted["id"]})
+        assert call("recent_products",{})==[]
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

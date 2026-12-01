@@ -143,6 +143,16 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Return recently logged products with their latest quantity and use count."
+    )]
+    fn recent_products(
+        &self,
+        Parameters(input): Parameters<diary::Recent>,
+    ) -> Result<String, String> {
+        reply(self.recent(input))
+    }
+
     #[tool(description = "Save a personal nutrition label using its measured basis.")]
     fn save_product_label(
         &self,
