@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 pub fn init(c: &Connection) -> Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS write_receipts(key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,response TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS entry_portions(entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,name TEXT NOT NULL,unit TEXT NOT NULL,amount REAL NOT NULL);")?;
+        CREATE TABLE IF NOT EXISTS entry_barcodes(entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,barcode TEXT NOT NULL); CREATE TABLE IF NOT EXISTS entry_portions(entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,name TEXT NOT NULL,unit TEXT NOT NULL,amount REAL NOT NULL);")?;
     Ok(())
 }
 
@@ -125,5 +125,34 @@ impl MacroLog {
         Ok(
             json!({"id":input.id,"food":name,"nutrition":n,"daily_progress":goals::progress(c,&day)?}),
         )
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct Recent {
+    pub meal: Option<meals::Meal>,
+    pub limit: Option<u32>,
+}
+pub fn remember_barcode(c: &Connection, entry: &Value, code: &str) -> Result<()> {
+    c.execute(
+        "INSERT INTO entry_barcodes VALUES(?,?)",
+        params![entry["id"].as_i64(), code],
+    )?;
+    Ok(())
+}
+impl MacroLog {
+    pub fn recent(&self, p: Recent) -> Result<Value> {
+        let limit = p.limit.unwrap_or(20);
+        ensure!((1..=100).contains(&limit), "Limit must be 1 to 100");
+        let c = self.conn()?;
+        let mut stmt=c.prepare("WITH ranked AS (
+ SELECT b.barcode,p.name,p.amount,p.unit,e.date,e.id,
+ count(*) OVER(PARTITION BY b.barcode) AS uses,
+ row_number() OVER(PARTITION BY b.barcode ORDER BY e.date DESC,e.id DESC) AS position
+ FROM entry_barcodes b JOIN entries e ON e.id=b.entry_id JOIN entry_portions p USING(entry_id)
+ WHERE ?1 OR e.meal IS ?2)
+ SELECT barcode,name,amount,unit,date,uses FROM ranked WHERE position=1 ORDER BY date DESC,id DESC LIMIT ?3")?;
+        let rows=stmt.query_map(params![p.meal.is_none(),p.meal.as_ref().and_then(meals::Meal::label),limit],|r|Ok(json!({"barcode":r.get::<_,String>(0)?,"name":r.get::<_,String>(1)?,"amount":r.get::<_,f64>(2)?,"unit":r.get::<_,String>(3)?,"date":r.get::<_,String>(4)?,"count":r.get::<_,i64>(5)?})))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(json!(rows))
     }
 }

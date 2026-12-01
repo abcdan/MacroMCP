@@ -325,7 +325,7 @@ impl MacroLog {
         let raw: String = c
             .query_row(
                 "SELECT data FROM effective_products WHERE code=?",
-                [p.barcode],
+                [&p.barcode],
                 |r| r.get(0),
             )
             .optional()?
@@ -366,6 +366,7 @@ impl MacroLog {
             p.grams,
             "g",
         )?;
+        diary::remember_barcode(c, &result, &p.barcode)?;
         Ok(result)
     }
 }
