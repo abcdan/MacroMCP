@@ -143,6 +143,21 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(description = "Save a personal nutrition label using its measured basis.")]
+    fn save_product_label(
+        &self,
+        Parameters(input): Parameters<products::PersonalLabel>,
+    ) -> Result<String, String> {
+        reply(self.save_label(input))
+    }
+    #[tool(description = "Remove a personal label to restore the upstream product.")]
+    fn remove_product_label(
+        &self,
+        Parameters(input): Parameters<products::Barcode>,
+    ) -> Result<String, String> {
+        reply(self.remove_label(input))
+    }
+
     #[tool(description = "Look up a barcode using the local cache or Open Food Facts.")]
     async fn lookup_product(
         &self,

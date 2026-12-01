@@ -140,6 +140,10 @@ with tempfile.TemporaryDirectory() as directory:
         assert best["kcal_left_after"]==0 and best["protein_g_left_after"]==0
         assert fit["incomplete_recipes"] and call("list_entries",period)==[]
         assert call("lookup_product", {"barcode":"test"})["barcode"] == "test"
+        call("save_product_label",dict(barcode="test",name="Own kwark",label={"per100g":dict(kcal=90,protein_g=10,carbs_g=8,fat_g=2)}))
+        assert call("lookup_product",{"barcode":"test"})["per_100g"]["kcal"]==90
+        assert call("remove_product_label",{"barcode":"test"})["removed"]
+        assert call("lookup_product",{"barcode":"test"})["per_100g"]["kcal"]==80
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

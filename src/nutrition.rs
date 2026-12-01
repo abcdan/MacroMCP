@@ -59,7 +59,7 @@ pub fn preview(c: &Connection, id: i64) -> Result<Preview> {
                 use rusqlite::OptionalExtension;
                 let raw: Option<String> = c
                     .query_row(
-                        "SELECT json_extract(data,'$.per_100g') FROM products WHERE code=?",
+                        "SELECT json_extract(data,'$.per_100g') FROM effective_products WHERE code=?",
                         [code],
                         |r| r.get(0),
                     )

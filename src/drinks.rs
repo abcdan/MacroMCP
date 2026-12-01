@@ -63,10 +63,11 @@ impl MacroLog {
             "Supply either a barcode or a label"
         );
         let label = if let Some(code) = d.barcode {
-            let raw: String =
-                tx.query_row("SELECT data FROM products WHERE code=?", [code], |r| {
-                    r.get(0)
-                })?;
+            let raw: String = tx.query_row(
+                "SELECT data FROM effective_products WHERE code=?",
+                [code],
+                |r| r.get(0),
+            )?;
             let item: Value = serde_json::from_str(&raw)?;
             Some(if item["per_100ml"].is_object() {
                 DrinkLabel::Per100ml(serde_json::from_value(item["per_100ml"].clone())?)
