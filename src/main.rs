@@ -7,6 +7,7 @@ mod nutrition;
 mod products;
 mod recipe_fit;
 mod recipes;
+mod review;
 mod suggestions;
 mod usual;
 use anyhow::{Result, ensure};
@@ -149,6 +150,23 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(description = "Mark a diary day complete or reopen it.")]
+    fn set_day_complete(
+        &self,
+        Parameters(input): Parameters<review::Completion>,
+    ) -> Result<String, String> {
+        reply(self.complete(input))
+    }
+    #[tool(
+        description = "Compare a calendar week and the previous week, with averages for completed days."
+    )]
+    fn get_weekly_review(
+        &self,
+        Parameters(input): Parameters<goals::Day>,
+    ) -> Result<String, String> {
+        reply(self.review(input))
+    }
+
     #[tool(
         description = "Return recently logged products with their latest quantity and use count."
     )]

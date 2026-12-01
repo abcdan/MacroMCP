@@ -39,7 +39,7 @@ pub struct Day {
 
 pub fn init(c: &Connection, today: &str) -> Result<()> {
     let tx = c.unchecked_transaction()?;
-    tx.execute_batch("CREATE TABLE IF NOT EXISTS daily_goals(metric TEXT PRIMARY KEY, target REAL NOT NULL CHECK(target>=0)); CREATE TABLE IF NOT EXISTS goal_history(metric TEXT NOT NULL,day TEXT NOT NULL,target REAL,PRIMARY KEY(metric,day))")?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS complete_days(date TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS daily_goals(metric TEXT PRIMARY KEY, target REAL NOT NULL CHECK(target>=0)); CREATE TABLE IF NOT EXISTS goal_history(metric TEXT NOT NULL,day TEXT NOT NULL,target REAL,PRIMARY KEY(metric,day))")?;
     tx.execute(
         "INSERT OR IGNORE INTO goal_history SELECT metric,?,target FROM daily_goals",
         [today],
