@@ -13,7 +13,7 @@ MacroMCP gives your agent a food diary it can read and write. Tell it what you a
 3. Give it a meal label, or let it ask. An 08:45 entry can prompt “Was this breakfast?” Your answer updates the same entry. If you say “Actually, it was 200 g,” the agent can correct the portion in place.
 4. Ask how today is going. Set your own kcal, protein, carbs, fat or fluid targets. The dashboard opens on **Today** with recorded totals and remaining amounts. Entries still count after you reach a goal.
 
-Product search results are usually fresh for 24 hours. Previous results can be served when search is unavailable, and stored barcodes can be logged offline. Product data comes from Open Food Facts under the ODbL. [Open Food Facts data](https://world.openfoodfacts.org/data)
+Product search results are usually fresh for 24 hours. Previous results can be served when search is unavailable, and stored barcodes can be logged offline. Contains data from [Open Food Facts](https://world.openfoodfacts.org/data), available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/). See the [data notices](DATA-NOTICES.md) for attribution and redistribution.
 
 ## From recipe to shopping list 🛒
 

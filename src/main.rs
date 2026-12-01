@@ -240,7 +240,9 @@ impl MacroLog {
         reply(self.remove_label(input))
     }
 
-    #[tool(description = "Look up a barcode using the local cache or Open Food Facts.")]
+    #[tool(
+        description = "Look up a barcode using the local cache or Open Food Facts. Carry the returned attribution into public displays."
+    )]
     async fn lookup_product(
         &self,
         Parameters(input): Parameters<products::Barcode>,
@@ -426,7 +428,7 @@ impl MacroLog {
         reply(self.product_country())
     }
     #[tool(
-        description = "Search Open Food Facts worldwide, with products from the preferred country ranked first."
+        description = "Search Open Food Facts worldwide, with products from the preferred country ranked first. Include the returned source and license credit when publishing results."
     )]
     async fn search_products(&self, Parameters(s): Parameters<Search>) -> Result<String, String> {
         reply(self.search(s).await)

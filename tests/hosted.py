@@ -37,7 +37,9 @@ with tempfile.TemporaryDirectory() as tmp:
         status,headers,_=request("POST","/login",urlencode({"secret":secret}),form)
         cookie=headers["set-cookie"].split(";")[0]
         assert status==303 and secret not in cookie
-        assert request("GET","/",headers={"Cookie":cookie})[0]==200
+        status,_,dashboard=request("GET","/",headers={"Cookie":cookie})
+        assert status==200 and b"https://world.openfoodfacts.org/data" in dashboard
+        assert b"https://opendatacommons.org/licenses/odbl/1-0/" in dashboard
         assert request("POST","/mcp",headers={"Cookie":cookie})[0]==401
         path="/api/entries?start=2026-11-23&end=2026-11-29"
         assert request("GET",path)[0]==303

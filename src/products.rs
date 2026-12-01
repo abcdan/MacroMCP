@@ -74,6 +74,19 @@ pub fn init(c: &Connection) -> Result<()> {
     Ok(())
 }
 
+fn attribution() -> Value {
+    json!({"notice":"Contains data from Open Food Facts, available under the Open Database License (ODbL) 1.0.",
+        "source_url":"https://world.openfoodfacts.org/data",
+        "license_url":"https://opendatacommons.org/licenses/odbl/1-0/"})
+}
+
+fn credit_product(mut product: Value) -> Value {
+    if product["label_source"] != "personal" {
+        product["attribution"] = attribution();
+    }
+    product
+}
+
 fn normalize(hit: &Value) -> Option<Value> {
     let code = hit["code"].as_str()?;
     let name = hit["product_name_nl"]
@@ -221,7 +234,7 @@ impl MacroLog {
             )
             .optional()?
         {
-            return Ok(serde_json::from_str(&raw)?);
+            return Ok(credit_product(serde_json::from_str(&raw)?));
         }
         ensure!(
             (4..=18).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_digit()),
@@ -241,7 +254,7 @@ impl MacroLog {
             "INSERT INTO products(code,data) VALUES(?,?) ON CONFLICT DO NOTHING",
             params![code, item.to_string()],
         )?;
-        Ok(item)
+        Ok(credit_product(item))
     }
 
     async fn fetch_products(query: &str, tag: &str) -> Result<Vec<(Value, bool)>> {
@@ -333,7 +346,7 @@ impl MacroLog {
                 item["sold_in_preferred_country"] = json!(preferred);
             }
             Ok(
-                json!({"preferred_country":country,"source":"Open Food Facts","cache":status,"products":items}),
+                json!({"preferred_country":country,"source":"Open Food Facts","attribution":attribution(),"cache":status,"products":items}),
             )
         };
         if let Some((raw, true)) = &old {
@@ -444,7 +457,11 @@ impl MacroLog {
             "g",
         )?;
         diary::remember_barcode(c, &result, &p.barcode)?;
-        Ok(result)
+        Ok(if item["label_source"] == "personal" {
+            result
+        } else {
+            credit_product(result)
+        })
     }
 }
 
