@@ -9,7 +9,7 @@ from pathlib import Path
 with tempfile.TemporaryDirectory() as directory:
     db = str(Path(directory) / "test.sqlite")
     proc = subprocess.Popen(["target/debug/macromcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                            env={**os.environ, "MACROMCP_DB": db}, text=True)
+                            env={**os.environ, "MACROMCP_DB": db, "MACROMCP_COUNTRY":"NL"}, text=True)
 
     def rpc(method, params, request_id=1):
         message = dict(jsonrpc="2.0", method=method, params=params)
@@ -181,6 +181,18 @@ with tempfile.TemporaryDirectory() as directory:
         again=call("log_planned_meal",log_args)
         assert again["id"]!=logged["id"]
         call("delete_entry",{"id":again["id"]})
+        assert call("get_product_country",{})=={"country":"NL"}
+        rows=[dict(barcode="region-nl",country_tags=["en:netherlands"]),dict(barcode="region-be",country_tags=["en:belgium"])]
+        with sqlite3.connect(db) as c:
+            for country in ("NL","BE"):
+                c.execute("INSERT INTO regional_searches VALUES(?,?,?,unixepoch())",(country,"regional",json.dumps(rows)))
+        for country in ("be","nl"):
+            assert call("set_product_country",{"country":country})=={"country":country.upper()}
+            assert call("get_product_country",{})["country"]==country.upper()
+            hits=call("search_products",{"query":"regional"})
+            assert hits["cache"]=="fresh" and hits["products"][0]["barcode"]=="region-"+country
+            assert len(hits["products"])==2 and hits["products"][0]["sold_in_preferred_country"]
+        assert rpc("tools/call",{"name":"set_product_country","arguments":{"country":"ZZ"}})["isError"]
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

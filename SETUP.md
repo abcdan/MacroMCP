@@ -64,6 +64,7 @@ Give the client your dashboard origin followed by `/mcp`, for example `http://12
 
 | Setting | When to change it |
 | --- | --- |
+| `MACROMCP_COUNTRY` | Default product search country (two-letter code, default `NL`). A saved MCP setting takes precedence. |
 | `MACROMCP_DB` | Set an absolute SQLite path for native or stdio use. Compose supplies `/data/macromcp.sqlite`. If your diary looks empty after switching launch methods, check this path and the mounted volume. |
 | `MACROMCP_TIMEZONE` | Defaults to `Europe/Amsterdam`. Use an IANA timezone for the diary’s “today,” effective goal dates and meal-time suggestions. |
 | `MACROMCP_SECRET` | Required for HTTP mode. Use a random secret of at least 32 characters with no surrounding whitespace. |

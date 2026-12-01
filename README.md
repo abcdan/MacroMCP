@@ -8,7 +8,7 @@ MacroMCP gives your agent a food diary it can read and write. Tell it what you a
 
 ## From barcode to breakfast
 
-1. Ask your agent to find the kwark. It searches Open Food Facts worldwide, ranks Netherlands-tagged matches first, and can look up the exact barcode from your pot.
+1. Ask your agent to find the kwark. It searches Open Food Facts worldwide, ranks matches from your preferred country first (the Netherlands by default; ask your agent to change it), and can look up the exact barcode from your pot.
 2. Tell it how much you ate. A label with 52 kcal and 9 g of protein per 100 g gives **78 kcal and 13.5 g of protein** for a 150 g portion. MacroMCP saves those totals with the entry. If the label is incomplete, your agent can ask for the package values and save a personal label.
 3. Give it a meal label, or let it ask. An 08:45 entry can prompt “Was this breakfast?” Your answer updates the same entry. If you say “Actually, it was 200 g,” the agent can correct the portion in place.
 4. Ask how today is going. Set your own kcal, protein, carbs, fat or fluid targets. The dashboard opens on **Today** with recorded totals and remaining amounts. Entries still count after you reach a goal.

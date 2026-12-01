@@ -413,7 +413,20 @@ impl MacroLog {
         )
     }
     #[tool(
-        description = "Search Open Food Facts worldwide, with Netherlands products ranked first. Includes per-100g nutrition."
+        description = "Set the diary's preferred country for worldwide product search using a two-letter country code."
+    )]
+    fn set_product_country(
+        &self,
+        Parameters(input): Parameters<products::CountrySetting>,
+    ) -> Result<String, String> {
+        reply(self.change_product_country(input))
+    }
+    #[tool(description = "Read the diary's preferred country for product search.")]
+    fn get_product_country(&self) -> Result<String, String> {
+        reply(self.product_country())
+    }
+    #[tool(
+        description = "Search Open Food Facts worldwide, with products from the preferred country ranked first."
     )]
     async fn search_products(&self, Parameters(s): Parameters<Search>) -> Result<String, String> {
         reply(self.search(s).await)

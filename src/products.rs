@@ -21,8 +21,48 @@ pub struct Portion {
     pub grams: f64,
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct CountrySetting {
+    /// Two-letter country code such as NL, BE or US.
+    pub country: String,
+}
+
+fn country_tag(code: &str) -> Result<&'static str> {
+    include_str!("countries.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(key, tag)| (key == code).then_some(tag))
+        .context("Unknown product country. Use a two-letter code such as NL or BE.")
+}
+
+fn preferred_country(c: &Connection) -> Result<String> {
+    if let Some(country) = c
+        .query_row(
+            "SELECT country FROM product_settings WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?
+    {
+        return Ok(country);
+    }
+    let code = std::env::var("MACROMCP_COUNTRY")
+        .unwrap_or_else(|_| "NL".into())
+        .trim()
+        .to_ascii_uppercase();
+    country_tag(&code)?;
+    Ok(code)
+}
+
+fn sold_in(product: &Value, tag: &str) -> bool {
+    product["country_tags"]
+        .as_array()
+        .is_some_and(|tags| tags.iter().any(|t| t == tag))
+        || (tag == "en:netherlands" && product["sold_in_nl"] == true)
+}
+
 pub fn init(c: &Connection) -> Result<()> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, results TEXT NOT NULL, saved INTEGER NOT NULL);
+    c.execute_batch("CREATE TABLE IF NOT EXISTS product_settings(id INTEGER PRIMARY KEY CHECK(id=1),country TEXT NOT NULL); CREATE TABLE IF NOT EXISTS regional_searches(country TEXT NOT NULL,query TEXT NOT NULL,results TEXT NOT NULL,saved INTEGER NOT NULL,PRIMARY KEY(country,query)); CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, results TEXT NOT NULL, saved INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS products(code TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS personal_labels(code TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE VIEW IF NOT EXISTS effective_products AS SELECT code,data FROM personal_labels UNION ALL SELECT code,data FROM products WHERE code NOT IN (SELECT code FROM personal_labels);")?;
     let tx = c.unchecked_transaction()?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -52,7 +92,7 @@ fn normalize(hit: &Value) -> Option<Value> {
         "per_100g"
     };
     Some(
-        json!({"barcode":code,"name":name,"brands":hit["brands"],"sold_in_nl":nl,
+        json!({"barcode":code,"name":name,"brands":hit["brands"],"sold_in_nl":nl,"country_tags":hit.get("countries_tags").unwrap_or(&hit["countries"]),
         (basis):{"kcal":n["energy-kcal_100g"],"protein_g":n["proteins_100g"],"carbs_g":n["carbohydrates_100g"],"fat_g":n["fat_100g"]}}),
     )
 }
@@ -139,10 +179,10 @@ fn ah_product_terms(query: &str) -> Option<String> {
     (!terms.is_empty()).then_some(terms)
 }
 
-async fn search_index(client: &reqwest::Client, query: &str) -> Result<Vec<Value>> {
+async fn search_index(client: &reqwest::Client, query: &str, language: &str) -> Result<Vec<Value>> {
     let res = client
         .get("https://search.openfoodfacts.org/search")
-        .query(&[("q", query), ("langs", "nl"), ("page_size", "15")])
+        .query(&[("q", query), ("langs", language), ("page_size", "15")])
         .send()
         .await?
         .error_for_status()?
@@ -162,6 +202,15 @@ pub struct Barcode {
 }
 
 impl MacroLog {
+    pub fn product_country(&self) -> Result<Value> {
+        Ok(json!({"country":preferred_country(&self.conn()?)?}))
+    }
+    pub fn change_product_country(&self, p: CountrySetting) -> Result<Value> {
+        let code = p.country.trim().to_ascii_uppercase();
+        country_tag(&code)?;
+        self.conn()?.execute("INSERT INTO product_settings(id,country) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET country=excluded.country",[&code])?;
+        Ok(json!({"country":code}))
+    }
     pub async fn lookup(&self, code: &str) -> Result<Value> {
         if let Some(raw) = self
             .conn()?
@@ -195,33 +244,48 @@ impl MacroLog {
         Ok(item)
     }
 
-    async fn fetch_products(query: &str) -> Result<Vec<(Value, bool)>> {
+    async fn fetch_products(query: &str, tag: &str) -> Result<Vec<(Value, bool)>> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
             .user_agent("MacroMCP/0.1 (https://github.com/abcdan/MacroMCP)")
             .build()?;
-        let mut items = if let Some(terms) = ah_product_terms(query) {
-            let literal = format!("ah {terms}");
-            let brand =
-                format!(r#"{terms} AND (brands:"albert-heijn" OR brands:"xx:albert-heijn")"#);
-            let (literal, branded) = tokio::join!(
-                search_index(&client, &literal),
-                search_index(&client, &brand)
-            );
-            match (literal, branded) {
-                (Ok(mut hits), Ok(extra)) => {
-                    hits.extend(extra);
-                    hits
+        let language = if tag == "en:netherlands" { "nl" } else { "en" };
+        let worldwide = async {
+            Ok::<_, anyhow::Error>(if let Some(terms) = ah_product_terms(query) {
+                let literal = format!("ah {terms}");
+                let brand =
+                    format!(r#"{terms} AND (brands:"albert-heijn" OR brands:"xx:albert-heijn")"#);
+                let (literal, branded) = tokio::join!(
+                    search_index(&client, &literal, language),
+                    search_index(&client, &brand, language)
+                );
+                match (literal, branded) {
+                    (Ok(mut hits), Ok(extra)) => {
+                        hits.extend(extra);
+                        hits
+                    }
+                    (Ok(hits), Err(_)) | (Err(_), Ok(hits)) if !hits.is_empty() => hits,
+                    (Err(e), _) | (_, Err(e)) => return Err(e),
                 }
-                (Ok(hits), Err(_)) | (Err(_), Ok(hits)) if !hits.is_empty() => hits,
-                (Err(e), _) | (_, Err(e)) => return Err(e),
+            } else {
+                search_index(&client, query, language).await?
+            })
+        };
+        let regional_query = format!(r#"({query}) AND countries:"{tag}""#);
+        let (world, regional) =
+            tokio::join!(worldwide, search_index(&client, &regional_query, language));
+        let mut items = match (world, regional) {
+            (Ok(mut world), Ok(region)) => {
+                world.extend(region);
+                world
             }
-        } else {
-            search_index(&client, query).await?
+            (Ok(world), Err(_)) => world,
+            (Err(_), Ok(region)) if !region.is_empty() => region,
+            (Err(e), _) => return Err(e),
         };
         let mut seen = std::collections::HashSet::new();
         items.retain(|p| seen.insert(p["barcode"].as_str().unwrap_or_default().to_owned()));
-        items.sort_by_key(|i| i["sold_in_nl"] != true);
+        items.sort_by_key(|i| !sold_in(i, tag));
         items.truncate(15);
         Ok(stream::iter(items)
             .map(|item| complete_label(&client, item))
@@ -240,18 +304,22 @@ impl MacroLog {
             !key.is_empty() && key.len() <= 160,
             "Enter a search term of up to 160 bytes"
         );
+        let country = preferred_country(&self.conn()?)?;
+        let tag = country_tag(&country)?;
         let old = self
             .conn()?
             .query_row(
-                "SELECT results, unixepoch()-saved < 86400 FROM searches WHERE query=?",
-                [&key],
+                "SELECT results, unixepoch()-saved < 86400 FROM regional_searches WHERE country=? AND query=?",
+                [&country,&key],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
             )
             .optional()?;
         let cached = |raw: &str, status: &str| -> Result<Value> {
             let c = self.conn()?;
             let mut items: Vec<Value> = serde_json::from_str(raw)?;
+            items.sort_by_key(|item| !sold_in(item, tag));
             for item in &mut items {
+                let preferred = sold_in(item, tag);
                 if let Some(label) = c
                     .query_row(
                         "SELECT data FROM effective_products WHERE code=?",
@@ -262,16 +330,25 @@ impl MacroLog {
                 {
                     *item = serde_json::from_str(&label)?;
                 }
+                item["sold_in_preferred_country"] = json!(preferred);
             }
-            Ok(json!({"source":"Open Food Facts","cache":status,"products":items}))
+            Ok(
+                json!({"preferred_country":country,"source":"Open Food Facts","cache":status,"products":items}),
+            )
         };
         if let Some((raw, true)) = &old {
             return cached(raw, "fresh");
         }
-        let labels = match Self::fetch_products(&key).await {
+        let labels = match Self::fetch_products(&key, tag).await {
             Ok(labels) => labels,
             Err(_) if old.is_some() => return cached(&old.unwrap().0, "stale"),
-            Err(e) => return Err(e.context("Product search unavailable")),
+            Err(e) => {
+                let fallback=self.conn()?.query_row("SELECT results FROM (SELECT results,saved FROM regional_searches WHERE query=?1 UNION ALL SELECT results,saved FROM searches WHERE query=?1) ORDER BY saved DESC LIMIT 1",[&key],|r|r.get::<_,String>(0)).optional()?;
+                if let Some(raw) = fallback {
+                    return cached(&raw, "stale");
+                }
+                return Err(e.context("Product search unavailable"));
+            }
         };
         let mut c = self.conn()?;
         let tx = c.transaction()?;
@@ -310,8 +387,8 @@ impl MacroLog {
         }
         let raw = serde_json::to_string(&items)?;
         tx.execute(
-            "INSERT OR REPLACE INTO searches(query,results,saved) VALUES(?,?,unixepoch()-?)",
-            params![key, raw, if all_checked { 0 } else { 86400 - 120 }],
+            "INSERT OR REPLACE INTO regional_searches(country,query,results,saved) VALUES(?,?,?,unixepoch()-?)",
+            params![country,key, raw, if all_checked { 0 } else { 86400 - 120 }],
         )?;
         tx.commit()?;
         cached(&raw, "updated")
