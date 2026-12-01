@@ -6,7 +6,9 @@ Use this guide to choose a tool, build its arguments, and understand what change
 
 | Tool | How it works and when to use it |
 | --- | --- |
-| `search_products` | Pass a `query` such as `AH volle kwark`. Searches worldwide, including retailer-aware matching for AH, and ranks Netherlands-tagged hits first. Returns products with barcodes and label data. Missing nutrients can be null. A measured zero is a valid value. |
+| `get_product_country` | Call with no arguments to see the effective search country. |
+| `set_product_country` | Send a two-letter code such as `{"country":"BE"}` to save a diary-wide preference across restarts. |
+| `search_products` | Pass a `query` such as `AH volle kwark`. Searches worldwide, including retailer-aware matching for AH, and ranks hits tagged for your saved country first. Returns products with barcodes and label data. Missing nutrients can be null. A measured zero is a valid value. |
 | `lookup_product` | Pass `barcode` as a string to preserve leading zeros. Reads the effective cached label or fetches the barcode from Open Food Facts. Use this when the user has the package in hand. |
 | `save_product_label` | Supply `barcode`, `name` and `label` with either a `per100g` or `per100ml` nutrition object. Use package values to fill a gap or correct future calculations. The personal label takes precedence while the upstream record stays available. |
 | `remove_product_label` | Pass `barcode` to remove its personal override. Future reads use the upstream product when available. Previously logged portions retain their recorded totals. |

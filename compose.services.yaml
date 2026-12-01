@@ -5,6 +5,7 @@ services:
     environment:
       MACROMCP_SECRET: ${MACROMCP_SECRET:?Set MACROMCP_SECRET}
       MACROMCP_TIMEZONE: ${MACROMCP_TIMEZONE:-Europe/Amsterdam}
+      MACROMCP_COUNTRY: ${MACROMCP_COUNTRY:-NL}
       MACROMCP_DB: /data/macromcp.sqlite
       MACROMCP_BIND: 0.0.0.0:8080
     volumes:
