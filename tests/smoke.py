@@ -157,6 +157,13 @@ with tempfile.TemporaryDirectory() as directory:
         assert week["previous"]["metrics"]["fluid_ml"]["completed_average"] is None
         call("set_day_complete",dict(date=day,complete=False))
         assert call("get_weekly_review",{"date":day})["current"]["completed_days"]==0
+        schedule=dict(recipe_id=saved["id"],date=day,meal="lunch",servings=2)
+        cancelled=call("schedule_recipe",schedule)
+        pid={"plan_id":cancelled["plan_id"]}
+        call("reschedule_planned_meal",dict(**pid,date=day,meal="dinner",servings=3))
+        call("cancel_planned_meal",pid)
+        assert call("list_planned_meals",period)[0]["status"]=="cancelled"
+        assert call("list_entries",period)==[]
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

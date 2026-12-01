@@ -4,6 +4,7 @@ mod goals;
 mod host;
 mod meals;
 mod nutrition;
+mod plans;
 mod products;
 mod recipe_fit;
 mod recipes;
@@ -93,6 +94,7 @@ impl MacroLog {
                 .to_string(),
         )?;
         products::init(&app.conn()?)?;
+        plans::init(&app.conn()?)?;
         recipes::init(&app.conn()?)?;
         suggestions::init(&app.conn()?)?;
         Ok(app)
@@ -150,6 +152,34 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(
+        description = "Schedule servings of the current recipe revision and save its ingredients and nutrition."
+    )]
+    fn schedule_recipe(
+        &self,
+        Parameters(input): Parameters<plans::Schedule>,
+    ) -> Result<String, String> {
+        reply(self.write("schedule", input, Self::schedule))
+    }
+    #[tool(description = "List scheduled meals and their status over an inclusive date range.")]
+    fn list_planned_meals(&self, Parameters(input): Parameters<Period>) -> Result<String, String> {
+        reply(self.plans(input))
+    }
+    #[tool(description = "Update the date, meal and servings of a pending plan.")]
+    fn reschedule_planned_meal(
+        &self,
+        Parameters(input): Parameters<plans::Move>,
+    ) -> Result<String, String> {
+        reply(self.move_plan(input))
+    }
+    #[tool(description = "Cancel an unlogged planned meal.")]
+    fn cancel_planned_meal(
+        &self,
+        Parameters(input): Parameters<plans::PlanId>,
+    ) -> Result<String, String> {
+        reply(self.cancel_plan(input))
+    }
+
     #[tool(description = "Mark a diary day complete or reopen it.")]
     fn set_day_complete(
         &self,
