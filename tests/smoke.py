@@ -151,6 +151,12 @@ with tempfile.TemporaryDirectory() as directory:
         call("set_daily_goals",{"effective_date":"2027-01-01","goals":{"kcal":None}})
         assert "kcal" not in call("get_daily_progress",{"date":"2027-01-01"})["goals"]
         assert call("get_daily_progress",{"date":day})["goals"]["kcal"]["target"]==120
+        call("set_day_complete",dict(date=day,complete=True))
+        week=call("get_weekly_review",{"date":day})
+        assert week["current"]["metrics"]["fluid_ml"]["completed_average"]==325.5
+        assert week["previous"]["metrics"]["fluid_ml"]["completed_average"] is None
+        call("set_day_complete",dict(date=day,complete=False))
+        assert call("get_weekly_review",{"date":day})["current"]["completed_days"]==0
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

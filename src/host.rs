@@ -225,6 +225,17 @@ pub async fn serve(app: MacroLog) -> Result<()> {
             ),
         )
         .route(
+            "/api/week",
+            get(
+                |State(app): State<MacroLog>,
+                 axum::extract::Query(p): axum::extract::Query<goals::Day>| async move {
+                    app.review(p)
+                        .map(axum::Json)
+                        .map_err(|_| StatusCode::BAD_REQUEST)
+                },
+            ),
+        )
+        .route(
             "/api/progress",
             get(
                 |State(app): State<MacroLog>,
