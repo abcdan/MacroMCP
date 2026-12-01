@@ -154,6 +154,16 @@ impl MacroLog {
 #[tool_router]
 impl MacroLog {
     #[tool(
+        description = "Log a scheduled snapshot once, optionally overriding the number of servings eaten."
+    )]
+    fn log_planned_meal(
+        &self,
+        Parameters(input): Parameters<plans::LogPlan>,
+    ) -> Result<String, String> {
+        reply(self.write("planned_meal", input, Self::record_plan))
+    }
+
+    #[tool(
         description = "Build a shopping list for pending plans. Weighed ingredients scale with servings. Free-text quantities include their recipe multiplier."
     )]
     fn get_shopping_list(&self, Parameters(input): Parameters<Period>) -> Result<String, String> {

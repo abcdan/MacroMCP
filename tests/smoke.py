@@ -170,6 +170,17 @@ with tempfile.TemporaryDirectory() as directory:
         assert shopping["weighed"][0]["barcode"]=="test" and shopping["weighed"][0]["grams"]==250
         call("cancel_planned_meal",{"plan_id":other["plan_id"]})
         assert call("get_shopping_list",period)["weighed"][0]["grams"]==200
+        call("save_recipe",{**saved,"recipe":{**recipe,"servings":4}})
+        log_args=dict(plan_id=first_plan["plan_id"],actual_servings=1.5,request_id="plan-log")
+        logged=call("log_planned_meal",log_args)
+        assert call("log_planned_meal",{**log_args,"request_id":"another"})["id"]==logged["id"]
+        assert call("list_entries",period)[0]["kcal"]==120
+        assert call("get_shopping_list",period)["weighed"]==[]
+        call("delete_entry",{"id":logged["id"]})
+        assert call("get_shopping_list",period)["weighed"][0]["grams"]==200
+        again=call("log_planned_meal",log_args)
+        assert again["id"]!=logged["id"]
+        call("delete_entry",{"id":again["id"]})
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]

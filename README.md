@@ -57,3 +57,13 @@ The dashboard opens on Today in the diary timezone. Switch to Week for historica
 Save named combinations with save_usual_meal, inspect them with list_usual_meals and use log_usual_meal with optional per-item multipliers. Items are logged together and the saved defaults survive one-off changes.
 
 suggest_recipe_portions ranks up to five saved recipes for a date, optionally by meal. It tries half to two servings in half-serving steps, prioritizes staying within calories, then minimizes calorie distance and protein shortfall relative to configured goals. Signed balances show what would remain. Recipes with missing nutrition are listed separately.
+
+## Planning meals with an agent
+
+Use `schedule_recipe` with a recipe ID, date, meal and serving count. The plan saves that revision’s ingredients and nutrition. Use `list_planned_meals`, `reschedule_planned_meal` and `cancel_planned_meal` to manage the calendar. The dashboard shows scheduled meals for the selected day or week.
+
+`get_shopping_list` combines weighed ingredients for pending plans over a date range. Quantities such as “one bunch” keep their original wording and show the recipe multiplier. When you eat a planned meal, call `log_planned_meal` with its plan ID and optionally the servings actually eaten. Deleting its diary entry reopens the plan. If the saved nutrition is incomplete, correct the recipe or label and schedule a new snapshot.
+
+Use `lookup_product` for direct barcode lookup and `recent_products` to recall a previous portion. Personal labels saved with `save_product_label` take precedence over Open Food Facts until removed with `remove_product_label`.
+
+Daily goals take an optional `effective_date`. Mark a finished day using `set_day_complete`. The Week view and `get_weekly_review` compare Monday–Sunday periods. Weekly totals include partial days. Averages use completed days, and goal counts use the targets in effect on those dates.

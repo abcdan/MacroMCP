@@ -32,7 +32,7 @@ impl Nutrition {
         self.fat_g += n.fat_g;
     }
 }
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Preview {
     pub title: String,
     pub revision: i64,
