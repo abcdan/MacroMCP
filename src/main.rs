@@ -143,6 +143,14 @@ impl MacroLog {
 }
 #[tool_router]
 impl MacroLog {
+    #[tool(description = "Look up a barcode using the local cache or Open Food Facts.")]
+    async fn lookup_product(
+        &self,
+        Parameters(input): Parameters<products::Barcode>,
+    ) -> Result<String, String> {
+        reply(self.lookup(&input.barcode).await)
+    }
+
     #[tool(
         description = "On request, rank saved recipes for a diary date against remaining calories and protein. Show portion, nutrition and signed remaining amounts. A negative kcal balance exceeds the target. Unclassified recipes remain eligible."
     )]
@@ -314,9 +322,10 @@ impl MacroLog {
         reply(self.search(s).await)
     }
     #[tool(
-        description = "Log a weighed portion using the cached product barcode returned by search_products. Use a known meal label directly. If meal_follow_up is returned, ask its question and apply the answer with set_entry_meal to this entry. Returns daily progress when goals are set."
+        description = "Log a weighed portion by barcode, including products not previously searched. Use a known meal label directly. If meal_follow_up is returned, ask its question and apply the answer with set_entry_meal to this entry. Returns daily progress when goals are set."
     )]
-    fn log_product(&self, Parameters(p): Parameters<Portion>) -> Result<String, String> {
+    async fn log_product(&self, Parameters(p): Parameters<Portion>) -> Result<String, String> {
+        self.lookup(&p.barcode).await.map_err(|e| e.to_string())?;
         reply(self.write("product", p, Self::portion))
     }
     #[tool(

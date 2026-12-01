@@ -40,7 +40,9 @@ fn normalize(hit: &Value) -> Option<Value> {
         .as_str()
         .filter(|s| !s.is_empty())
         .or(hit["product_name"].as_str())?;
-    let nl = hit["countries"]
+    let nl = hit
+        .get("countries_tags")
+        .unwrap_or(&hit["countries"])
         .as_array()
         .is_some_and(|cs| cs.iter().any(|c| c == "en:netherlands"));
     let n = &hit["nutriments"];
@@ -154,7 +156,43 @@ async fn search_index(client: &reqwest::Client, query: &str) -> Result<Vec<Value
         .collect())
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct Barcode {
+    pub barcode: String,
+}
+
 impl MacroLog {
+    pub async fn lookup(&self, code: &str) -> Result<Value> {
+        if let Some(raw) = self
+            .conn()?
+            .query_row("SELECT data FROM products WHERE code=?", [code], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+        {
+            return Ok(serde_json::from_str(&raw)?);
+        }
+        ensure!(
+            (4..=18).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_digit()),
+            "Supply a numeric barcode"
+        );
+        let body=reqwest::Client::builder().timeout(Duration::from_secs(12)).user_agent("MacroMCP/0.1 (https://github.com/abcdan/MacroMCP)").build()?
+            .get(format!("https://world.openfoodfacts.org/api/v2/product/{code}.json"))
+            .query(&[("fields","code,product_name,product_name_nl,brands,countries_tags,nutriments,nutrition_data_per")]).send().await?;
+        ensure!(
+            body.status() != reqwest::StatusCode::NOT_FOUND,
+            "Unknown barcode"
+        );
+        let body = body.error_for_status()?.json::<Value>().await?;
+        ensure!(body["product"]["code"] == code, "Unknown barcode");
+        let item = normalize(&body["product"]).context("Product has no name")?;
+        self.conn()?.execute(
+            "INSERT INTO products(code,data) VALUES(?,?) ON CONFLICT DO NOTHING",
+            params![code, item.to_string()],
+        )?;
+        Ok(item)
+    }
+
     async fn fetch_products(query: &str) -> Result<Vec<(Value, bool)>> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
