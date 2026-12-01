@@ -139,6 +139,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert best["recipe_id"]==saved["id"] and best["servings"]==1.5
         assert best["kcal_left_after"]==0 and best["protein_g_left_after"]==0
         assert fit["incomplete_recipes"] and call("list_entries",period)==[]
+        assert call("lookup_product", {"barcode":"test"})["barcode"] == "test"
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]
