@@ -41,8 +41,8 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_entries", period) == []
         # Select targets independently, then cross them using both logging paths.
         goals = {"kcal":100, "protein_g":15, "fat_g":0}
-        assert call("set_daily_goals", {"goals":goals})["goals"] == goals
-        assert call("set_daily_goals", {"goals":{"carbs_g":8}})["goals"]["kcal"] == 100
+        assert call("set_daily_goals", {"effective_date":day,"goals":goals})["goals"] == goals
+        assert call("set_daily_goals", {"effective_date":day,"goals":{"carbs_g":8}})["goals"]["kcal"] == 100
         food = dict(date=day, food="Kwark", kcal=60, carbs_g=4, protein_g=10, fat_g=0)
         first = call("log_food", food)
         assert first["daily_progress"]["goals"]["kcal"]["remaining"] == 40
@@ -75,7 +75,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("delete_entry",{"id":second["id"]})["deleted"] == 1
         assert call("get_daily_progress",{"date":day}) == first["daily_progress"]
         call("delete_entry",{"id":first["id"]})
-        assert call("set_daily_goals", {"goals":{"kcal":None,"fat_g":None,"carbs_g":None,"protein_g":None}})["goals"] == {}
+        assert call("set_daily_goals", {"effective_date":day,"goals":{"kcal":None,"fat_g":None,"carbs_g":None,"protein_g":None}})["goals"] == {}
         water=call("log_drink",dict(date=day,drink="Water",volume_ml=250))
         assert water["daily_total_ml"] == 250
         coffee=call("log_drink",dict(date=day,drink="Coffee",volume_ml=125.5))
@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_entries",period)==[]
         assert rpc("tools/call",{"name":"log_drink","arguments":dict(date=day,drink="Milk",volume_ml=300,barcode="test")})["isError"]
         assert call("list_drinks",period)["total_ml"]==125.5
-        call("set_daily_goals",{"goals":{"fluid_ml":1000}})
+        call("set_daily_goals",{"effective_date":day,"goals":{"fluid_ml":1000}})
         assert call("get_daily_progress",{"date":day})["goals"]["fluid_ml"]["remaining"]==874.5
         usual=dict(name="Usual breakfast",meal="breakfast",items={"oats":dict(type="product",barcode="test",grams=100),"tea":dict(type="drink",name="Tea",volume_ml=200)})
         call("save_usual_meal",usual)
@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("list_usual_meals",{})[0]["items"]["oats"]["grams"]==100
         assert call("list_drinks",period)["total_ml"]==325.5
         call("delete_entry",{"id":batch["items"]["oats"]["id"]})
-        call("set_daily_goals",{"goals":{"kcal":120,"protein_g":18}})
+        call("set_daily_goals",{"effective_date":day,"goals":{"kcal":120,"protein_g":18}})
         fit=call("suggest_recipe_portions",dict(date=day,meal="dinner"))
         best=fit["suggestions"][0]
         assert best["recipe_id"]==saved["id"] and best["servings"]==1.5
@@ -148,6 +148,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert call("recent_products",{"meal":"snack"})[0]["amount"]==43
         call("delete_entry",{"id":counted["id"]})
         assert call("recent_products",{})==[]
+        call("set_daily_goals",{"effective_date":"2027-01-01","goals":{"kcal":None}})
+        assert "kcal" not in call("get_daily_progress",{"date":"2027-01-01"})["goals"]
+        assert call("get_daily_progress",{"date":day})["goals"]["kcal"]["target"]==120
         if os.getenv("TEST_LIVE_SEARCH"):
             results = call("search_products", {"query": "kwark"})
             products = results["products"]
