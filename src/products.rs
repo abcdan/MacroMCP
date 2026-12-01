@@ -23,7 +23,7 @@ pub struct Portion {
 
 pub fn init(c: &Connection) -> Result<()> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, results TEXT NOT NULL, saved INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS products(code TEXT PRIMARY KEY, data TEXT NOT NULL);")?;
+        CREATE TABLE IF NOT EXISTS products(code TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS personal_labels(code TEXT PRIMARY KEY,data TEXT NOT NULL); CREATE VIEW IF NOT EXISTS effective_products AS SELECT code,data FROM personal_labels UNION ALL SELECT code,data FROM products WHERE code NOT IN (SELECT code FROM personal_labels);")?;
     let tx = c.unchecked_transaction()?;
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < 3 {
@@ -165,9 +165,11 @@ impl MacroLog {
     pub async fn lookup(&self, code: &str) -> Result<Value> {
         if let Some(raw) = self
             .conn()?
-            .query_row("SELECT data FROM products WHERE code=?", [code], |r| {
-                r.get::<_, String>(0)
-            })
+            .query_row(
+                "SELECT data FROM effective_products WHERE code=?",
+                [code],
+                |r| r.get::<_, String>(0),
+            )
             .optional()?
         {
             return Ok(serde_json::from_str(&raw)?);
@@ -247,9 +249,21 @@ impl MacroLog {
             )
             .optional()?;
         let cached = |raw: &str, status: &str| -> Result<Value> {
-            Ok(
-                json!({"source":"Open Food Facts","cache":status,"products":serde_json::from_str::<Value>(raw)?}),
-            )
+            let c = self.conn()?;
+            let mut items: Vec<Value> = serde_json::from_str(raw)?;
+            for item in &mut items {
+                if let Some(label) = c
+                    .query_row(
+                        "SELECT data FROM effective_products WHERE code=?",
+                        [item["barcode"].as_str()],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()?
+                {
+                    *item = serde_json::from_str(&label)?;
+                }
+            }
+            Ok(json!({"source":"Open Food Facts","cache":status,"products":items}))
         };
         if let Some((raw, true)) = &old {
             return cached(raw, "fresh");
@@ -309,9 +323,11 @@ impl MacroLog {
             "Weight must be positive"
         );
         let raw: String = c
-            .query_row("SELECT data FROM products WHERE code=?", [p.barcode], |r| {
-                r.get(0)
-            })
+            .query_row(
+                "SELECT data FROM effective_products WHERE code=?",
+                [p.barcode],
+                |r| r.get(0),
+            )
             .optional()?
             .context("Search for the product before logging it")?;
         let item: Value = serde_json::from_str(&raw)?;
@@ -383,5 +399,37 @@ mod tests {
             item["per_100g"],
             json!({"fat_g":0.0,"kcal":52.0,"protein_g":9,"carbs_g":null})
         );
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct PersonalLabel {
+    pub barcode: String,
+    pub name: String,
+    pub label: drinks::DrinkLabel,
+}
+impl MacroLog {
+    pub fn save_label(&self, p: PersonalLabel) -> Result<Value> {
+        ensure!(
+            !p.name.trim().is_empty()
+                && p.name.len() <= 200
+                && !p.barcode.trim().is_empty()
+                && p.barcode.len() <= 64,
+            "Supply a name and barcode"
+        );
+        let (basis, n) = match p.label {
+            drinks::DrinkLabel::Per100g(n) => ("per_100g", n),
+            drinks::DrinkLabel::Per100ml(n) => ("per_100ml", n),
+        };
+        ensure!(n.valid(), "Invalid nutrition");
+        let item =
+            json!({"name":p.name.trim(),"barcode":p.barcode,"label_source":"personal",(basis):n});
+        self.conn()?.execute("INSERT INTO personal_labels VALUES(?,?) ON CONFLICT(code) DO UPDATE SET data=excluded.data",params![p.barcode,item.to_string()])?;
+        Ok(item)
+    }
+    pub fn remove_label(&self, p: Barcode) -> Result<Value> {
+        Ok(
+            json!({"removed":self.conn()?.execute("DELETE FROM personal_labels WHERE code=?",[p.barcode])?>0}),
+        )
     }
 }
