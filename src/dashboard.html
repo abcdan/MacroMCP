@@ -8,7 +8,7 @@
 <section id="energy-section"><h2>Daily energy</h2><div id="chart"></div></section>
 <section id="fluid-section"><h2>Daily fluids</h2><p id="fluid-total"></p><div id="fluids"></div></section>
 <section id="meal-section" hidden><h2>Totals by meal</h2><div class="scroll"><table><thead><tr><th>Meal</th><th>Entries</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="meals"></tbody></table></div></section>
-<section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
+<section id="plan-section" hidden><h2>Planned meals</h2><ul id="plans"></ul></section><section><h2>Food log</h2><div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody id="entries"></tbody></table></div></section></main>
 <script>
 const byId=id=>document.getElementById(id);
 const fmt=new Intl.NumberFormat(undefined,{maximumFractionDigits:1});
@@ -26,16 +26,20 @@ async function render(){
  const days=new Map();for(let i=0;i<(today?1:7);i++){days.set(iso(date),0);date.setDate(date.getDate()+1)}
  for(const id of ['metrics','chart','entries','meals','fluids','fluid-total'])byId(id).replaceChildren();
  byId('meal-section').hidden=true;
+ byId('plan-section').hidden=true;byId('plans').replaceChildren();
  byId('status').textContent='Loading food log…';
  try{
   const query=new URLSearchParams({start:days.keys().next().value,end:[...days.keys()].at(-1)});
   const paths=['/api/entries?'+query,'/api/drinks?'+query];
   paths.push((today?'/api/progress?date=':'/api/week?date=')+end);
+  paths.push('/api/plans?'+query);
   const responses=await Promise.all(paths.map(path=>fetch(path)));
   if(responses.some(r=>r.redirected)){location.assign('/login');return}
   if(responses.some(r=>!r.ok))throw Error();
-  const [items,drinks,progress]=await Promise.all(responses.map(r=>r.json()));
+  const [items,drinks,progress,plans]=await Promise.all(responses.map(r=>r.json()));
   if(version!==generation)return;
+  for(const plan of plans)add(byId('plans'),'li',`${plan.date} · ${plan.meal??'Unlabeled'} · ${plan.title} · ${fmt.format(plan.servings)} servings · ${plan.status}`);
+  byId('plan-section').hidden=!plans.length;
   byId('fluid-total').textContent=drinks.entries.length ? fmt.format(drinks.total_ml)+' mL logged this week' : 'No drinks logged for this week.';
   const fields=[['kcal','Energy','kcal'],['protein_g','Protein','g'],['carbs_g','Carbs','g'],['fat_g','Fat','g']];
   const metrics=today?[...fields,['fluid_ml','Fluids','mL']]:fields;
