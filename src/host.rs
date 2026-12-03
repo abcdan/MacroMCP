@@ -1,5 +1,6 @@
 mod oauth;
 use super::*;
+use axum::extract::Query;
 use axum::{
     Form, Router,
     extract::{Request, State},
@@ -8,6 +9,7 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
 };
+use laravel::{Application, container::Inject};
 use rand::{RngCore, rngs::OsRng};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
@@ -45,7 +47,7 @@ struct Continuation {
     resume: Option<String>,
 }
 async fn login(
-    State(auth): State<Auth>,
+    auth: Inject<Auth>,
     axum::extract::Query(cont): axum::extract::Query<Continuation>,
     axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     Form(form): Form<Login>,
@@ -97,21 +99,32 @@ fn cookie(headers: &HeaderMap) -> Option<&str> {
         .split(';')
         .find_map(|s| s.trim().strip_prefix("macro_session="))
 }
-async fn dashboard_auth(State(auth): State<Auth>, req: Request, next: Next) -> Response {
-    let valid = cookie(req.headers()).is_some_and(|t| {
-        auth.sessions
-            .lock()
-            .unwrap()
-            .get(t)
-            .is_some_and(|end| *end > Instant::now())
-    });
-    if !valid {
-        return Redirect::to("/login").into_response();
+struct DashboardSession(Auth);
+
+impl laravel::http::Middleware for DashboardSession {
+    async fn handle(
+        &self,
+        req: laravel::http::Request,
+        next: laravel::http::Next,
+    ) -> laravel::Result<laravel::http::Response> {
+        let valid = cookie(req.headers()).is_some_and(|t| {
+            self.0
+                .sessions
+                .lock()
+                .unwrap()
+                .get(t)
+                .is_some_and(|end| *end > Instant::now())
+        });
+        if !valid {
+            return Ok(laravel::http::Response::from_http(
+                Redirect::to("/login").into_response(),
+            ));
+        }
+        let mut res = next.run(req).await;
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        Ok(res)
     }
-    let mut res = next.run(req).await;
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-    res
 }
 async fn bearer(State(auth): State<Auth>, req: Request, next: Next) -> Response {
     let valid = req
@@ -130,7 +143,7 @@ async fn bearer(State(auth): State<Auth>, req: Request, next: Next) -> Response 
             .into_response()
     }
 }
-async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> impl IntoResponse {
+async fn logout(auth: Inject<Auth>, headers: HeaderMap) -> Response {
     if let Some(t) = cookie(&headers) {
         auth.sessions.lock().unwrap().remove(t);
     }
@@ -141,6 +154,7 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> impl IntoRespon
         )],
         Redirect::to("/login"),
     )
+        .into_response()
 }
 
 pub async fn serve(app: MacroLog) -> Result<()> {
@@ -187,90 +201,80 @@ pub async fn serve(app: MacroLog) -> Result<()> {
     let mcp = Router::new()
         .nest_service("/mcp", service)
         .layer(middleware::from_fn_with_state(auth.clone(), bearer));
-    let private = Router::new()
-        .route(
-            "/",
-            get(|State(app): State<MacroLog>| async move {
-                Html(
-                    include_str!("dashboard.html").replace(
-                        "DIARY_TODAY",
-                        &chrono::Utc::now()
-                            .with_timezone(&app.timezone)
-                            .date_naive()
-                            .to_string(),
-                    ),
-                )
-            }),
-        )
-        .route(
-            "/api/entries",
-            get(
-                |State(app): State<MacroLog>,
-                 axum::extract::Query(p): axum::extract::Query<Period>| async move {
-                    app.list(p)
-                        .map(axum::Json)
-                        .map_err(|_| StatusCode::BAD_REQUEST)
-                },
-            ),
-        )
-        .route(
-            "/api/drinks",
-            get(
-                |State(app): State<MacroLog>,
-                 axum::extract::Query(p): axum::extract::Query<Period>| async move {
-                    app.drinks_in_period(p)
-                        .map(axum::Json)
-                        .map_err(|_| StatusCode::BAD_REQUEST)
-                },
-            ),
-        )
-        .route(
-            "/api/week",
-            get(
-                |State(app): State<MacroLog>,
-                 axum::extract::Query(p): axum::extract::Query<goals::Day>| async move {
-                    app.review(p)
-                        .map(axum::Json)
-                        .map_err(|_| StatusCode::BAD_REQUEST)
-                },
-            ),
-        )
-        .route(
-            "/api/plans",
-            get(
-                |State(app): State<MacroLog>,
-                 axum::extract::Query(p): axum::extract::Query<Period>| async move {
-                    app.plans(p)
-                        .map(axum::Json)
-                        .map_err(|_| StatusCode::BAD_REQUEST)
-                },
-            ),
-        )
-        .route(
-            "/api/progress",
-            get(
-                |State(app): State<MacroLog>,
-                 axum::extract::Query(day): axum::extract::Query<goals::Day>| async move {
-                    app.read_progress(day)
-                        .map(axum::Json)
-                        .map_err(|_| StatusCode::BAD_REQUEST)
-                },
-            ),
-        )
-        .with_state(app)
-        .layer(middleware::from_fn_with_state(auth.clone(), dashboard_auth));
-    let router = Router::new()
-        .route(
-            "/login",
-            get(|| async { Html(include_str!("login.html")) }).post(login),
-        )
-        .merge(oauth::routes())
-        .route("/logout", post(logout))
-        .with_state(auth)
-        .merge(private)
-        .merge(mcp)
-        .route("/health", get(|| async { "ok" }));
-
+    let protocol = oauth::routes().with_state(auth.clone()).merge(mcp);
+    let session = DashboardSession(auth.clone());
+    let origin = auth.origin.clone();
+    let web = Application::configure()
+        .with_config(move |config, _| config.app.url = origin)
+        .with_services(move |services| {
+            services.instance(app);
+            services.instance(auth);
+        })
+        .with_routing(move |routing, _| {
+            routing.health("/health").routes(move |route| {
+                route.get("/login", || async { Html(include_str!("login.html")) });
+                route.post("/login", login);
+                route.post("/logout", logout);
+                route.middleware(session).group(diary_routes);
+            });
+        })
+        .try_create()?
+        .into_router();
+    let router = web.merge(protocol);
     axum::serve(tokio::net::TcpListener::bind(addr).await?, router).await?;
     Ok(())
+}
+
+fn diary_routes(route: &mut laravel::routing::Router) {
+    route.get("/", |app: Inject<MacroLog>| async move {
+        Html(
+            include_str!("dashboard.html").replace(
+                "DIARY_TODAY",
+                &chrono::Utc::now()
+                    .with_timezone(&app.timezone)
+                    .date_naive()
+                    .to_string(),
+            ),
+        )
+    });
+    route.get(
+        "/api/entries",
+        |app: Inject<MacroLog>, Query(p): Query<Period>| async move {
+            app.list(p)
+                .map(axum::Json)
+                .map_err(|_| StatusCode::BAD_REQUEST)
+        },
+    );
+    route.get(
+        "/api/drinks",
+        |app: Inject<MacroLog>, Query(p): Query<Period>| async move {
+            app.drinks_in_period(p)
+                .map(axum::Json)
+                .map_err(|_| StatusCode::BAD_REQUEST)
+        },
+    );
+    route.get(
+        "/api/week",
+        |app: Inject<MacroLog>, Query(p): Query<goals::Day>| async move {
+            app.review(p)
+                .map(axum::Json)
+                .map_err(|_| StatusCode::BAD_REQUEST)
+        },
+    );
+    route.get(
+        "/api/plans",
+        |app: Inject<MacroLog>, Query(p): Query<Period>| async move {
+            app.plans(p)
+                .map(axum::Json)
+                .map_err(|_| StatusCode::BAD_REQUEST)
+        },
+    );
+    route.get(
+        "/api/progress",
+        |app: Inject<MacroLog>, Query(p): Query<goals::Day>| async move {
+            app.read_progress(p)
+                .map(axum::Json)
+                .map_err(|_| StatusCode::BAD_REQUEST)
+        },
+    );
 }

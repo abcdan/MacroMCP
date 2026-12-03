@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import secrets
+import sqlite3
 import socket
 import subprocess
 import tempfile
@@ -15,6 +16,10 @@ with tempfile.TemporaryDirectory() as tmp:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
+    # Exercise the HTTP port against an existing diary as well as a fresh OAuth grant.
+    with sqlite3.connect(tmp + "/db") as db:
+        db.execute("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT NOT NULL,food TEXT NOT NULL,kcal REAL NOT NULL,protein REAL NOT NULL,carbs REAL NOT NULL,fat REAL NOT NULL)")
+        db.execute("INSERT INTO entries VALUES(1,'2026-11-22','Kwark',78,13.5,6,0)")
     proc = subprocess.Popen(["target/debug/macromcp", "serve"], env={
         **os.environ, "MACROMCP_BIND": f"127.0.0.1:{port}", "MACROMCP_DB": tmp + "/db",
         "MACROMCP_SECRET": secret, "MACROMCP_DOMAIN": ""})
@@ -41,6 +46,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert status==200 and b"https://world.openfoodfacts.org/data" in dashboard
         assert b"https://opendatacommons.org/licenses/odbl/1-0/" in dashboard
         assert request("POST","/mcp",headers={"Cookie":cookie})[0]==401
+        status,headers,body=request("GET","/api/entries?start=2026-11-22&end=2026-11-22",headers={"Cookie":cookie})
+        assert status==200 and headers["cache-control"]=="no-store"
+        assert json.loads(body)[0]["protein_g"]==13.5
         path="/api/entries?start=2026-11-23&end=2026-11-29"
         assert request("GET",path)[0]==303
         assert json.loads(request("GET",path,headers={"Cookie":cookie})[2])==[]
