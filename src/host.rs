@@ -1,3 +1,4 @@
+mod dashboard;
 mod oauth;
 use super::*;
 use axum::extract::Query;
@@ -5,7 +6,7 @@ use axum::{
     Form,
     extract::Request,
     http::{HeaderMap, StatusCode, header},
-    response::{Html, IntoResponse, Redirect, Response},
+    response::{IntoResponse, Redirect, Response},
 };
 use laravel::{container::Inject, foundation::ApplicationBuilder};
 use rand::{RngCore, rngs::OsRng};
@@ -51,18 +52,9 @@ async fn login(
     Form(form): Form<Login>,
 ) -> Response {
     if !auth.matches(&form.secret) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Html(
-                include_str!("login.html")
-                    .replace(
-                        "action=\"/login\"",
-                        &format!("action=\"{}\"", oauth::escape(&uri.to_string())),
-                    )
-                    .replace("<!--error-->", "<p>Incorrect secret. Try again.</p>"),
-            ),
-        )
-            .into_response();
+        let mut response = login_form(&uri.to_string(), true);
+        *response.status_mut() = StatusCode::UNAUTHORIZED;
+        return response;
     }
     let mut bytes = [0; 32];
     OsRng.fill_bytes(&mut bytes);
@@ -157,6 +149,12 @@ async fn logout(auth: Inject<Auth>, headers: HeaderMap) -> Response {
         .into_response()
 }
 
+fn page(name: &str, data: Value) -> Response {
+    laravel::http::IntoResponse::into_response(laravel::view(name, data)).into_http()
+}
+fn login_form(action: &str, error: bool) -> Response {
+    page("macro::login", json!({"action":action,"error":error}))
+}
 pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
     let secret = std::env::var("MACROMCP_SECRET")?;
     ensure!(
@@ -201,6 +199,9 @@ pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
     let session = DashboardSession(auth.clone());
     let origin = auth.origin.clone();
     let web = builder
+        .with_views(|views, _| {
+            views.namespace("macro", laravel::embed!("src/views"));
+        })
         .with_config(move |config, _| config.app.url = origin)
         .with_services(move |services| {
             services.instance(service);
@@ -208,7 +209,7 @@ pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
         })
         .with_routing(move |routing, _| {
             routing.health("/health").routes(move |route| {
-                route.get("/login", || async { Html(include_str!("login.html")) });
+                route.get("/login", || async { login_form("/login", false) });
                 route.post("/login", login);
                 route.post("/logout", logout);
                 route.middleware(session).group(diary_routes);
@@ -222,17 +223,7 @@ pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
 }
 
 fn diary_routes(route: &mut laravel::routing::Router) {
-    route.get("/", |app: Inject<MacroLog>| async move {
-        Html(
-            include_str!("dashboard.html").replace(
-                "DIARY_TODAY",
-                &chrono::Utc::now()
-                    .with_timezone(&app.timezone)
-                    .date_naive()
-                    .to_string(),
-            ),
-        )
-    });
+    route.get("/", dashboard::show);
     route.get(
         "/api/entries",
         |app: Inject<MacroLog>, Query(p): Query<Period>| async move {

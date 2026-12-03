@@ -18,13 +18,7 @@ fn random() -> String {
 fn digest(value: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(value.as_bytes()))
 }
-pub(super) fn escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
+
 fn problem(code: &str) -> Response {
     (StatusCode::BAD_REQUEST, Json(json!({"error":code}))).into_response()
 }
@@ -200,11 +194,7 @@ async fn authorize(
             let target = url::form_urlencoded::Serializer::new(String::new())
                 .append_pair("resume", &uri.to_string())
                 .finish();
-            return Ok(Html(include_str!("../login.html").replace(
-                "action=\"/login\"",
-                &format!("action=\"/login?{}\"", escape(&target)),
-            ))
-            .into_response());
+            return Ok(login_form(&format!("/login?{target}"), false));
         };
         c.execute("DELETE FROM oauth_grants WHERE expires<=unixepoch()", [])?;
         let pending = store(
@@ -215,12 +205,10 @@ async fn authorize(
             600,
             &json!({"session":digest(session),"request":q}).to_string(),
         )?;
-        let html = format!(
-            "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>Authorize agent · MacroMCP</title><main style='max-width:34rem;margin:12vh auto;padding:1rem;font:18px system-ui'><h1>Connect this agent?</h1><p><strong>{}</strong> requests access to read and change your food diary, recipes and suggestions.</p><p>Callback: <code>{}</code></p><form method=post action='/oauth/consent'><input type=hidden name=ticket value='{pending}'><button name=decision value=allow>Allow access</button> <button name=decision value=deny>Decline</button></form></main>",
-            escape(&name),
-            escape(&q.redirect_uri)
-        );
-        Ok(Html(html).into_response())
+        Ok(page(
+            "macro::consent",
+            json!({"name":name,"callback":q.redirect_uri,"ticket":pending}),
+        ))
     })();
     result.unwrap_or_else(db_error)
 }
@@ -366,18 +354,15 @@ async fn connections(a: Inject<Auth>, headers: HeaderMap) -> Response {
         let c = a.db()?;
         let mut stmt=c.prepare("SELECT id,name,redirects FROM oauth_clients WHERE EXISTS(SELECT 1 FROM oauth_grants WHERE client=id AND kind IN ('access','refresh','code') AND expires>unixepoch()) ORDER BY name,id")?;
         let mut rows = stmt.query([])?;
-        let mut agents = String::new();
+        let mut agents = Vec::new();
         while let Some(row) = rows.next()? {
             let id: String = row.get(0)?;
             let name: String = row.get(1)?;
             let urls: String = row.get(2)?;
             let callbacks: Vec<String> = serde_json::from_str(&urls).unwrap_or_default();
-            agents.push_str(&format!("<section><strong>{}</strong><p>{}</p><form method=post><input name=id type=hidden value='{}'><button>Disconnect</button></form></section>",escape(&name),escape(&callbacks.join(", ")),escape(&id)));
+            agents.push(json!({"name":name,"id":id,"callbacks":callbacks.join(", ")}));
         }
-        if agents.is_empty() {
-            agents.push_str("<p>No agents connected.</p>")
-        }
-        Ok(Html(format!("<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>Connected agents · MacroMCP</title><main style='max-width:36rem;margin:8vh auto;padding:1rem;font:18px system-ui;overflow-wrap:anywhere'><a href='/'>Food diary</a><h1>Connected agents</h1>{agents}</main>")).into_response())
+        Ok(page("macro::connections", json!({"agents":agents})))
     })();
     result.unwrap_or_else(db_error)
 }
