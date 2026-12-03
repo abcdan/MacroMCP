@@ -2,9 +2,13 @@
 
 Choose how your agent will reach the diary. A local agent can launch the binary over stdio. To use the dashboard or connect a remote agent, run the HTTP server. Both modes use SQLite. Point them at the same database file if you want to share a diary.
 
+## Upgrading from 0.1
+
+Rebuild the binary or Docker image and restart it with your existing database path or Compose volume. The Laravel Rust port uses the same SQLite schema, environment variables, MCP URL and OAuth credentials. Browser login sessions live in memory, so sign in again after a restart.
+
 ## Local agent over stdio
 
-From a checkout with the Rust toolchain installed, build the binary:
+From a checkout with Rust 1.100 installed (the version used by the Docker build), build the binary:
 
 ```sh
 cargo build --release --locked
