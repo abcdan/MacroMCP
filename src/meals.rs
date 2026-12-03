@@ -52,7 +52,7 @@ pub fn suggestion(time: Option<chrono::NaiveTime>) -> Value {
     })
 }
 
-pub fn init(mut c: Connection) -> Result<()> {
+pub fn init(c: &mut Connection) -> Result<()> {
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let exists: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM pragma_table_info('entries') WHERE name='meal')",

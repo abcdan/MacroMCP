@@ -2,7 +2,7 @@
 
 “Log 150 g of AH magere kwark for breakfast. How much protein do I have left today?”
 
-MacroMCP gives your agent a food diary it can read and write. Tell it what you ate or drank, save a recipe you cook often, or turn next week’s meals into a shopping list. The hosted dashboard and diary API run on [Laravel Rust](https://laravel.com/rust). MacroMCP keeps one personal diary in SQLite and serves MCP clients over stdio or Streamable HTTP. Your agents and the hosted dashboard see the same entries when they use the same database.
+MacroMCP gives your agent a food diary it can read and write. Tell it what you ate or drank, save a recipe you cook often, or turn next week’s meals into a shopping list. Both MCP transports, OAuth, and the server-rendered diary run on [Laravel Rust](https://laravel.com/rust). MacroMCP keeps one personal diary in SQLite and serves MCP clients over stdio or Streamable HTTP. Your agents and the hosted dashboard see the same entries when they use the same database.
 
 **[Set up MacroMCP](SETUP.md)** · **[Browse the MCP tools](docs/TOOLS.md)**
 
