@@ -47,9 +47,7 @@ impl Auth {
         format!("{}/mcp", self.origin)
     }
     fn db(&self) -> rusqlite::Result<Connection> {
-        let c = Connection::open(&self.path)?;
-        c.busy_timeout(Duration::from_secs(5))?;
-        Ok(c)
+        self.diary.conn()
     }
     fn session<'a>(&self, h: &'a HeaderMap) -> Option<&'a str> {
         cookie(h).filter(|t| {

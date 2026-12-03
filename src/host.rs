@@ -27,7 +27,7 @@ struct Auth {
     sessions: Arc<Mutex<HashMap<String, Instant>>>,
     secure: bool,
     origin: String,
-    path: PathBuf,
+    diary: MacroLog,
 }
 impl Auth {
     fn matches(&self, candidate: &str) -> bool {
@@ -176,10 +176,9 @@ pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
                 || matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"))),
         "Set a canonical HTTPS origin or HTTP loopback origin"
     );
-    oauth::init(&app.conn()?)?;
     let auth = Auth {
         origin,
-        path: app.db.clone(),
+        diary: app.clone(),
         secret_hash: Sha256::digest(secret.as_bytes()).into(),
         sessions: Default::default(),
         secure: domain.is_some(),
@@ -199,6 +198,15 @@ pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
     let session = DashboardSession(auth.clone());
     let origin = auth.origin.clone();
     let web = builder
+        .booted(|container| async move {
+            let diary = container.resolve::<MacroLog>().await?;
+            oauth::init(
+                &diary
+                    .conn()
+                    .map_err(|e| laravel::Error::msg(e.to_string()))?,
+            )
+            .map_err(|e| laravel::Error::msg(e.to_string()))
+        })
         .with_views(|views, _| {
             views.namespace("macro", laravel::embed!("src/views"));
         })

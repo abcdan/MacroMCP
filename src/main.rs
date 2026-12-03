@@ -1,3 +1,4 @@
+mod app;
 mod diary;
 mod drinks;
 mod goals;
@@ -72,40 +73,6 @@ fn reply(r: Result<Value>) -> Result<String, String> {
 }
 
 impl MacroLog {
-    fn open(db: PathBuf) -> Result<Self> {
-        let timezone = std::env::var("MACROMCP_TIMEZONE")
-            .unwrap_or_else(|_| "Europe/Amsterdam".into())
-            .parse()
-            .map_err(|_| {
-                anyhow::anyhow!("Invalid MACROMCP_TIMEZONE. Use an IANA timezone name.")
-            })?;
-        let app = Self { db, timezone };
-        app.conn()?.execute_batch("PRAGMA journal_mode=WAL;
-            CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL, food TEXT NOT NULL, kcal REAL NOT NULL, protein REAL NOT NULL, carbs REAL NOT NULL, fat REAL NOT NULL);
-            CREATE INDEX IF NOT EXISTS entries_date ON entries(date);")?;
-        usual::init(&app.conn()?)?;
-        diary::init(&app.conn()?)?;
-        drinks::init(&app.conn()?)?;
-        meals::init(app.conn()?)?;
-        goals::init(
-            &app.conn()?,
-            &chrono::Utc::now()
-                .with_timezone(&timezone)
-                .date_naive()
-                .to_string(),
-        )?;
-        products::init(&app.conn()?)?;
-        plans::init(&app.conn()?)?;
-        recipes::init(&app.conn()?)?;
-        suggestions::init(&app.conn()?)?;
-        Ok(app)
-    }
-    fn conn(&self) -> Result<Connection> {
-        let c = Connection::open(&self.db)?;
-        c.pragma_update(None, "foreign_keys", true)?;
-        c.busy_timeout(Duration::from_secs(5))?;
-        Ok(c)
-    }
     fn insert_in(&self, tx: &Connection, e: Entry) -> Result<Value> {
         let day = date(&e.date)?;
         let time = e.local_time.as_deref().map(meals::local_time).transpose()?;
@@ -310,6 +277,7 @@ impl MacroLog {
     fn preview_recipe(&self, Parameters(input): Parameters<recipes::Id>) -> Result<String, String> {
         reply(
             self.conn()
+                .map_err(anyhow::Error::from)
                 .and_then(|c| Ok(json!(nutrition::preview(&c, input.id)?))),
         )
     }
@@ -328,7 +296,7 @@ impl MacroLog {
     }
     #[tool(description = "Delete a drink using the ID from log_drink or list_drinks.")]
     fn delete_drink(&self, Parameters(input): Parameters<EntryId>) -> Result<String, String> {
-        reply(self.conn().and_then(|c| {
+        reply(self.conn().map_err(anyhow::Error::from).and_then(|c| {
             Ok(json!({"deleted":c.execute("DELETE FROM drinks WHERE id=?",[input.id])?}))
         }))
     }
@@ -387,7 +355,7 @@ impl MacroLog {
         &self,
         Parameters(input): Parameters<recipes::Id>,
     ) -> Result<String, String> {
-        reply(self.conn().and_then(|c| {
+        reply(self.conn().map_err(anyhow::Error::from).and_then(|c| {
             Ok(json!({"deleted":c.execute("DELETE FROM suggestions WHERE id=?",[input.id])?}))
         }))
     }
@@ -477,17 +445,10 @@ impl ServerHandler for MacroLog {
 #[tokio::main]
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
-    let app = MacroLog::open(
-        std::env::var_os("MACROMCP_DB")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| "macromcp.sqlite".into()),
-    )?;
-    let diary = app.clone();
-    let builder = laravel::Application::configure().with_services(move |services| {
-        services.instance(diary);
-    });
+    let diary = MacroLog::from_env()?;
+    let builder = app::configure(diary.clone());
     if std::env::args().nth(1).as_deref() == Some("serve") {
-        return host::serve(builder, app).await;
+        return host::serve(builder, diary).await;
     }
     let application = builder.try_create()?;
     application
