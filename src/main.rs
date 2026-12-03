@@ -482,10 +482,30 @@ async fn main() -> Result<()> {
             .map(PathBuf::from)
             .unwrap_or_else(|| "macromcp.sqlite".into()),
     )?;
+    let diary = app.clone();
+    let builder = laravel::Application::configure().with_services(move |services| {
+        services.instance(diary);
+    });
     if std::env::args().nth(1).as_deref() == Some("serve") {
-        return host::serve(app).await;
+        return host::serve(builder, app).await;
     }
-    app.serve(rmcp::transport::stdio()).await?.waiting().await?;
+    let application = builder.try_create()?;
+    application
+        .boot()
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let diary = application.resolve::<MacroLog>().await;
+    application
+        .scope(async || {
+            (*diary)
+                .clone()
+                .serve(rmcp::transport::stdio())
+                .await?
+                .waiting()
+                .await?;
+            Ok::<(), anyhow::Error>(())
+        })
+        .await?;
     Ok(())
 }
 

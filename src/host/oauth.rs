@@ -79,12 +79,12 @@ impl Auth {
         t.len()==43 && self.db().and_then(|c|c.query_row("SELECT EXISTS(SELECT 1 FROM oauth_grants WHERE key=? AND kind='access' AND expires>unixepoch())",[self.key(t)],|r|r.get(0))).unwrap_or(false)
     }
 }
-async fn protected(State(a): State<Auth>) -> Json<Value> {
+async fn protected(a: Inject<Auth>) -> Json<Value> {
     Json(
         json!({"resource":a.resource(),"authorization_servers":[a.origin],"scopes_supported":["mcp"]}),
     )
 }
-async fn metadata(State(a): State<Auth>) -> Json<Value> {
+async fn metadata(a: Inject<Auth>) -> Json<Value> {
     let o = &a.origin;
     Json(
         json!({"issuer":o,"authorization_endpoint":format!("{o}/oauth/authorize"),"token_endpoint":format!("{o}/oauth/token"),"registration_endpoint":format!("{o}/oauth/register"),"code_challenge_methods_supported":["S256"],"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],"scopes_supported":["mcp"]}),
@@ -96,7 +96,7 @@ struct Registration {
     redirect_uris: Vec<String>,
     token_endpoint_auth_method: Option<String>,
 }
-async fn register(State(a): State<Auth>, Json(r): Json<Registration>) -> Response {
+async fn register(a: Inject<Auth>, Json(r): Json<Registration>) -> Response {
     let method = r
         .token_endpoint_auth_method
         .as_deref()
@@ -166,7 +166,7 @@ fn store(
     Ok(token)
 }
 async fn authorize(
-    State(a): State<Auth>,
+    a: Inject<Auth>,
     headers: HeaderMap,
     OriginalUri(uri): OriginalUri,
     Query(q): Query<Authorization>,
@@ -229,7 +229,7 @@ struct Consent {
     ticket: String,
     decision: String,
 }
-async fn consent(State(a): State<Auth>, headers: HeaderMap, Form(f): Form<Consent>) -> Response {
+async fn consent(a: Inject<Auth>, headers: HeaderMap, Form(f): Form<Consent>) -> Response {
     let Some(session) = a.session(&headers) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -280,7 +280,7 @@ struct Token {
     code_verifier: Option<String>,
     resource: Option<String>,
 }
-async fn token(State(a): State<Auth>, headers: HeaderMap, Form(f): Form<Token>) -> Response {
+async fn token(a: Inject<Auth>, headers: HeaderMap, Form(f): Form<Token>) -> Response {
     let basic = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -358,7 +358,7 @@ async fn token(State(a): State<Auth>, headers: HeaderMap, Form(f): Form<Token>) 
     })();
     result.unwrap_or_else(db_error)
 }
-async fn connections(State(a): State<Auth>, headers: HeaderMap) -> Response {
+async fn connections(a: Inject<Auth>, headers: HeaderMap) -> Response {
     if a.session(&headers).is_none() {
         return Redirect::to("/login").into_response();
     }
@@ -385,11 +385,7 @@ async fn connections(State(a): State<Auth>, headers: HeaderMap) -> Response {
 struct Disconnect {
     id: String,
 }
-async fn disconnect(
-    State(a): State<Auth>,
-    headers: HeaderMap,
-    Form(form): Form<Disconnect>,
-) -> Response {
+async fn disconnect(a: Inject<Auth>, headers: HeaderMap, Form(form): Form<Disconnect>) -> Response {
     if a.session(&headers).is_none() {
         return StatusCode::UNAUTHORIZED.into_response();
     }
@@ -404,27 +400,39 @@ async fn disconnect(
         Err(e) => db_error(e),
     }
 }
-pub(super) fn routes() -> Router<Auth> {
-    Router::new()
-        .route("/.well-known/oauth-protected-resource/mcp", get(protected))
-        .route("/.well-known/oauth-protected-resource", get(protected))
-        .route("/.well-known/oauth-authorization-server", get(metadata))
-        .route("/connections", get(connections).post(disconnect))
-        .route("/oauth/register", post(register))
-        .route("/oauth/authorize", get(authorize))
-        .route("/oauth/consent", post(consent))
-        .route("/oauth/token", post(token))
-        .layer(axum::extract::DefaultBodyLimit::max(32768))
-        .layer(middleware::from_fn(|req: Request, next: Next| async move {
-            let mut r = next.run(req).await;
-            r.headers_mut()
-                .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
-            r.headers_mut().insert(
-                header::CONTENT_SECURITY_POLICY,
-                "frame-ancestors 'none'; base-uri 'none'".parse().unwrap(),
-            );
-            r.headers_mut()
-                .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
-            r
-        }))
+pub(super) fn routes(route: &mut laravel::routing::Router) {
+    route
+        .middleware(laravel::http::middleware::LimitBody::bytes(32768))
+        .middleware(OAuthHeaders)
+        .group(|route| {
+            route.get("/.well-known/oauth-protected-resource/mcp", protected);
+            route.get("/.well-known/oauth-protected-resource", protected);
+            route.get("/.well-known/oauth-authorization-server", metadata);
+            route.get("/connections", connections);
+            route.post("/connections", disconnect);
+            route.post("/oauth/register", register);
+            route.get("/oauth/authorize", authorize);
+            route.post("/oauth/consent", consent);
+            route.post("/oauth/token", token);
+        });
+}
+
+struct OAuthHeaders;
+impl laravel::http::Middleware for OAuthHeaders {
+    async fn handle(
+        &self,
+        req: laravel::http::Request,
+        next: laravel::http::Next,
+    ) -> laravel::Result<laravel::http::Response> {
+        let mut r = next.run(req).await;
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
+        r.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            "frame-ancestors 'none'; base-uri 'none'".parse().unwrap(),
+        );
+        r.headers_mut()
+            .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+        Ok(r)
+    }
 }

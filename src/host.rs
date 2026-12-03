@@ -2,14 +2,12 @@ mod oauth;
 use super::*;
 use axum::extract::Query;
 use axum::{
-    Form, Router,
-    extract::{Request, State},
+    Form,
+    extract::Request,
     http::{HeaderMap, StatusCode, header},
-    middleware::{self, Next},
     response::{Html, IntoResponse, Redirect, Response},
-    routing::{get, post},
 };
-use laravel::{Application, container::Inject};
+use laravel::{container::Inject, foundation::ApplicationBuilder};
 use rand::{RngCore, rngs::OsRng};
 use rmcp::transport::streamable_http_server::{
     StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
@@ -126,7 +124,9 @@ impl laravel::http::Middleware for DashboardSession {
         Ok(res)
     }
 }
-async fn bearer(State(auth): State<Auth>, req: Request, next: Next) -> Response {
+type McpTransport = StreamableHttpService<MacroLog, LocalSessionManager>;
+
+async fn handle_mcp(auth: Inject<Auth>, transport: Inject<McpTransport>, req: Request) -> Response {
     let valid = req
         .headers()
         .get(header::AUTHORIZATION)
@@ -134,7 +134,7 @@ async fn bearer(State(auth): State<Auth>, req: Request, next: Next) -> Response 
         .and_then(|v| v.strip_prefix("Bearer "))
         .is_some_and(|v| auth.matches(v) || auth.access(v));
     if valid {
-        next.run(req).await
+        transport.handle(req).await.map(axum::body::Body::new)
     } else {
         (
             StatusCode::UNAUTHORIZED,
@@ -157,7 +157,7 @@ async fn logout(auth: Inject<Auth>, headers: HeaderMap) -> Response {
         .into_response()
 }
 
-pub async fn serve(app: MacroLog) -> Result<()> {
+pub async fn serve(builder: ApplicationBuilder, app: MacroLog) -> Result<()> {
     let secret = std::env::var("MACROMCP_SECRET")?;
     ensure!(
         secret.trim() == secret && secret.len() >= 32,
@@ -198,16 +198,12 @@ pub async fn serve(app: MacroLog) -> Result<()> {
     let mcp_app = app.clone();
     let service: StreamableHttpService<MacroLog, LocalSessionManager> =
         StreamableHttpService::new(move || Ok(mcp_app.clone()), Default::default(), config);
-    let mcp = Router::new()
-        .nest_service("/mcp", service)
-        .layer(middleware::from_fn_with_state(auth.clone(), bearer));
-    let protocol = oauth::routes().with_state(auth.clone()).merge(mcp);
     let session = DashboardSession(auth.clone());
     let origin = auth.origin.clone();
-    let web = Application::configure()
+    let web = builder
         .with_config(move |config, _| config.app.url = origin)
         .with_services(move |services| {
-            services.instance(app);
+            services.instance(service);
             services.instance(auth);
         })
         .with_routing(move |routing, _| {
@@ -216,12 +212,12 @@ pub async fn serve(app: MacroLog) -> Result<()> {
                 route.post("/login", login);
                 route.post("/logout", logout);
                 route.middleware(session).group(diary_routes);
+                oauth::routes(route);
+                route.any("/mcp", handle_mcp);
             });
         })
-        .try_create()?
-        .into_router();
-    let router = web.merge(protocol);
-    axum::serve(tokio::net::TcpListener::bind(addr).await?, router).await?;
+        .try_create()?;
+    web.serve(addr).await?;
     Ok(())
 }
 
