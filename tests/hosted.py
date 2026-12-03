@@ -65,6 +65,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer wrong"})[0]==401
         status,_,body=request("POST","/mcp",msg,{**mcp,"Authorization":"Bearer "+secret})
         assert status==200 and "serverInfo" in json.loads(body)["result"], (status,body)
+        status,meta_headers,_=request("GET","/.well-known/oauth-authorization-server")
+        assert status==200 and meta_headers["cache-control"]=="no-store"
+        assert meta_headers["referrer-policy"]=="no-referrer"
+        assert "frame-ancestors 'none'" in meta_headers["content-security-policy"]
+        assert request("POST","/oauth/register",b" " * 32769,{"Content-Type":"application/json"})[0]==413
         verify_oauth(request,cookie,f"http://127.0.0.1:{port}",secret,mcp,msg)
         assert request("POST","/logout",headers={"Cookie":cookie})[0]==303
         assert request("GET","/",headers={"Cookie":cookie})[0]==303
