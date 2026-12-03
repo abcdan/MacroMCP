@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # Exercise the HTTP port against an existing diary as well as a fresh OAuth grant.
     with sqlite3.connect(tmp + "/db") as db:
         db.execute("CREATE TABLE entries(id INTEGER PRIMARY KEY AUTOINCREMENT,date TEXT NOT NULL,food TEXT NOT NULL,kcal REAL NOT NULL,protein REAL NOT NULL,carbs REAL NOT NULL,fat REAL NOT NULL)")
-        db.execute("INSERT INTO entries VALUES(1,'2026-11-22','Kwark',78,13.5,6,0)")
+        db.execute("INSERT INTO entries VALUES(1,'2026-11-22','<Kwark>',78,13.5,6,0)")
     proc = subprocess.Popen(["target/debug/macromcp", "serve"], env={
         **os.environ, "MACROMCP_BIND": f"127.0.0.1:{port}", "MACROMCP_DB": tmp + "/db",
         "MACROMCP_SECRET": secret, "MACROMCP_DOMAIN": ""})
@@ -45,6 +45,10 @@ with tempfile.TemporaryDirectory() as tmp:
         status,_,dashboard=request("GET","/",headers={"Cookie":cookie})
         assert status==200 and b"https://world.openfoodfacts.org/data" in dashboard
         assert b"https://opendatacommons.org/licenses/odbl/1-0/" in dashboard
+        status,_,week=request("GET","/?view=week&date=2026-11-22",headers={"Cookie":cookie})
+        assert status==200 and b"&lt;Kwark&gt;" in week and b"13.5" in week
+        assert week.count(b'class="bar"')==14 and b"Daily fluids" in week
+        assert b"<script" not in week
         assert request("POST","/mcp",headers={"Cookie":cookie})[0]==401
         status,headers,body=request("GET","/api/entries?start=2026-11-22&end=2026-11-22",headers={"Cookie":cookie})
         assert status==200 and headers["cache-control"]=="no-store"

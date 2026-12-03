@@ -12,7 +12,7 @@ chrono-tz = "0.10"
 dotenvy = "0.15"
 futures-util = "0.3"
 hex = "0.4"
-laravel = { version = "0.1.5", package = "laravel-rust", default-features = false }
+laravel = { version = "0.1.5", package = "laravel-rust", default-features = false, features = ["minijinja"] }
 rand = "0.8"
 reqwest = { version = "0.12", features = ["json"] }
 rmcp = { version = "3", features = ["transport-io", "transport-streamable-http-server"] }

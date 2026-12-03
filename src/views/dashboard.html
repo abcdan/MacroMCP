@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Food diary · MacroMCP</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#213c30;font:16px/1.5 "Inter",system-ui,sans-serif}header,main{max-width:900px;margin:auto;padding:24px}header,.heading,.day{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid #c7cec4}header strong{letter-spacing:-.04em;font-size:22px}button,input{font:inherit;background:#fff;border:1px solid #adb9ae;border-radius:6px;padding:6px 12px;color:inherit}button{cursor:pointer}h1,h2{font-family:"Instrument Serif",Georgia,serif;font-weight:normal}h1{font-size:clamp(34px,6vw,58px);margin:20px 0}h2{font-size:26px}section{margin-bottom:38px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.metric{background:#fff;border:1px solid #d7ded5;padding:16px;border-radius:8px}.metric strong{font-size:24px;display:block}.day{padding:5px 0}.day span:first-child{width:45px}.track{flex:1;background:#e3e7de;border-radius:3px;height:14px;overflow:hidden}.bar{background:#457953;height:100%}.amount{text-align:right;min-width:84px;font-variant-numeric:tabular-nums}table{border-collapse:collapse;width:100%;background:#fff}td,th{padding:10px;text-align:left;border-bottom:1px solid #e0e4dc;white-space:nowrap}.scroll{overflow:auto}#status{color:#705230}@media(max-width:600px){.metrics{grid-template-columns:1fr 1fr}.heading{align-items:start;flex-direction:column}main,header{padding:16px}}
+</style>
+<header><strong>MacroMCP</strong><a href="/connections">Connected agents</a><form action="/logout" method="post"><button>Log out</button></form></header>
+<main>
+<div class="heading"><h1>Food diary</h1><nav aria-label="Diary view"><a href="/">Today</a> · <a href="/?view=week">Week</a></nav></div>
+{% if week %}<form><input type="hidden" name="view" value="week"><label>Week containing <input type="date" name="date" value="{{ date }}"></label> <button>Show week</button></form>{% endif %}
+<section aria-label="Diary totals" class="metrics">
+{% for metric in metrics %}<div class="metric">{{ metric.label }}<strong>{{ metric.total|round(1) }} {{ metric.unit }}</strong>
+{% if week %}<small>Completed-day average {{ metric.average|round(1) if metric.average is number else "—" }} · previous week {{ metric.previous|round(1) if metric.previous is number else "—" }}</small>
+{% elif metric.goal %}<small>{% if metric.goal.status == "reached" %}Goal reached{% elif metric.goal.status == "over" %}{{ metric.goal.over_by|round(1) }} {{ metric.unit }} over{% else %}{{ metric.goal.remaining|round(1) }} {{ metric.unit }} remaining{% endif %} · goal {{ metric.goal.target }} {{ metric.unit }}</small>{% endif %}
+</div>{% endfor %}</section>
+{% if week %}{% for graph in graphs %}<section><h2>{{ graph.title }}</h2>{% if graph.title == "Daily fluids" %}<p>{{ fluid_total }} mL logged this week</p>{% endif %}
+{% for bar in graph.bars %}<div class="day"><span>{{ bar.weekday }}</span><div class="track"><div class="bar" style="width:{{ bar.width }}%"></div></div><span class="amount">{{ bar.amount|round(1) }} {{ graph.unit }}</span></div>{% endfor %}
+</section>{% endfor %}<p>{% for day in days %}{{ day.date }} {{ day.status }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+{% if meals %}<section><h2>Totals by meal</h2><div class="scroll"><table><thead><tr><th>Meal</th><th>Entries</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody>
+{% for row in meals %}<tr><th>{{ row.meal|capitalize }}</th><td>{{ row.entries }}</td>{% for key in nutrients %}<td>{{ row[key]|round(1) }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div></section>{% endif %}
+{% if plans %}<section><h2>Planned meals</h2><ul>{% for plan in plans %}<li>{{ plan.date }} · {{ plan.meal or "Unlabeled" }} · {{ plan.title }} · {{ plan.servings }} servings · {{ plan.status }}</li>{% endfor %}</ul></section>{% endif %}
+<section><h2>Food log</h2>{% if entries %}<div class="scroll"><table><thead><tr><th>Date</th><th>Food</th><th>Meal</th><th>kcal</th><th>Protein (g)</th><th>Carbs (g)</th><th>Fat (g)</th></tr></thead><tbody>
+{% for row in entries|reverse %}<tr><td>{{ row.date }}</td><td>{{ row.food }}</td><td>{{ (row.meal or "Unlabeled")|capitalize }}</td>{% for key in nutrients %}<td>{{ row[key]|round(1) }}</td>{% endfor %}</tr>{% endfor %}
+</tbody></table></div>{% else %}<p>No food logged {{ "for this week" if week else "today" }}.</p>{% endif %}</section>
+<footer><small>Product catalogue contains data from <a href="https://world.openfoodfacts.org/data">Open Food Facts</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License (ODbL) 1.0</a>.</small></footer></main>
+</html>
