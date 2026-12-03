@@ -1,0 +1,30 @@
+name: Linux ARM64 container
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build release image
+        run: docker build -t macromcp:verify .
+      - name: Exercise packaged server and retain release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=$(docker create macromcp:verify)
+          mkdir -p target/debug
+          docker cp "$container:/usr/local/bin/macromcp" target/debug/macromcp
+          docker rm "$container"
+          python3 tests/smoke.py
+          python3 tests/hosted.py
+          export MACROMCP_SECRET=$(openssl rand -hex 32)
+          container=$(docker run -d -e MACROMCP_SECRET -e MACROMCP_BIND=0.0.0.0:8080 -p 127.0.0.1:8787:8080 macromcp:verify)
+          trap 'docker rm -fv "$container"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8787/health
+          tar -czf macromcp-linux-arm64.tar.gz -C target/debug macromcp -C "$GITHUB_WORKSPACE" SETUP.md DATA-NOTICES.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macromcp-linux-arm64
+          path: macromcp-linux-arm64.tar.gz
